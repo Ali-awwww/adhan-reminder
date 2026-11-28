@@ -54,6 +54,7 @@ import com.adhanreminder.app.data.local.MonthSchedule
 import com.adhanreminder.app.data.local.PrayerDay
 import com.adhanreminder.app.data.local.ScheduleStatus
 import com.adhanreminder.app.scheduling.SchedulingEngine
+import com.adhanreminder.app.ui.components.UpdateSection
 import com.adhanreminder.app.ui.theme.AdhanDimensions
 import kotlinx.coroutines.launch
 
@@ -307,6 +308,7 @@ fun SettingsScreen(
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
+        UpdateSection()
 
         Text(
             "الإصدار ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
