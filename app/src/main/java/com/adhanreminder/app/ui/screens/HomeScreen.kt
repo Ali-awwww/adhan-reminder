@@ -50,6 +50,7 @@ import com.adhanreminder.app.data.local.PrayerKey
 import com.adhanreminder.app.data.local.ScheduleStatus
 import com.adhanreminder.app.data.local.ScheduledAlarm
 import com.adhanreminder.app.scheduling.NotificationChannels
+import com.adhanreminder.app.ui.components.UpdateCheckHost
 import com.adhanreminder.app.ui.theme.AdhanDimensions
 import com.adhanreminder.app.ui.theme.PlexMono
 import kotlinx.coroutines.delay
@@ -111,6 +112,7 @@ fun HomeScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        UpdateCheckHost()
 
         if (!notificationsOk && approved != null) {
             ProblemCard("الإشعارات مغلقة — افتح فحص الجهاز لتفعيل التنبيهات", onDeviceCheck)
