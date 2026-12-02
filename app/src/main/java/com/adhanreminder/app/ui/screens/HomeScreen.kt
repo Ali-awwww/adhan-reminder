@@ -99,6 +99,12 @@ fun HomeScreen(
     val nextAlarm = alarms.filter { !it.fired && it.triggerAtMillis >= now }.minByOrNull { it.triggerAtMillis }
     val days = approved?.let { app.repository.observePrayerDays(it.id).collectAsState(initial = emptyList()).value } ?: emptyList()
 
+    // متابعة (ج): عدّ الأيام المنتهية لا يعاد حسابه كل ثانية مع مؤقّت `now` —
+    // يُخزَّن لكل دقيقة (لا يتغير إلا بمرور الدقائق أو بتغيّر الجدول).
+    val skippedDaysCount = remember(days, reminderOffset, SchedulingEngine.skippedDaysCacheMinute(now)) {
+        SchedulingEngine.countSkippedDays(days, reminderOffset)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -134,7 +140,7 @@ fun HomeScreen(
                 ActiveScheduleCard(
                     schedule = approved,
                     pendingAlarmsCount = alarms.count { !it.fired && it.triggerAtMillis >= now },
-                    skippedDaysCount = SchedulingEngine.countSkippedDays(days, reminderOffset),
+                    skippedDaysCount = skippedDaysCount,
                     days = days,
                     restoring = restoring,
                     restoreMessage = restoreMessage,
