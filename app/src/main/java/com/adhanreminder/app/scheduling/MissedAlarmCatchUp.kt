@@ -81,14 +81,12 @@ object MissedAlarmCatchUp {
         } else {
             builder.setContentTitle("فاتتك ${missed.size} تنبيهات صلاة")
                 .setContentText("افتح التطبيق لمراجعة المنبهات القادمة")
-                .setStyle(
-                    NotificationCompat.InboxStyle().apply {
-                        missed.forEach { alarm ->
-                            addLine("${AlarmReceiver.prayerName(alarm.prayerKey.name)} — الأذان ${adhanTimeOf(alarm, offsetMinutes)} · ${alarm.gregorianDate}")
-                        }
-                        setSummaryText("افتح التطبيق لمراجعة المنبهات القادمة")
-                    },
-                )
+            val style = NotificationCompat.InboxStyle()
+            missed.forEach { alarm ->
+                style.addLine("${AlarmReceiver.prayerName(alarm.prayerKey.name)} — الأذان ${adhanTimeOf(alarm, offsetMinutes)} · ${alarm.gregorianDate}")
+            }
+            style.setSummaryText("افتح التطبيق لمراجعة المنبهات القادمة")
+            builder.setStyle(style)
         }
         context.getSystemService(android.app.NotificationManager::class.java)
             .notify(MISSED_NOTIFICATION_ID, builder.build())
