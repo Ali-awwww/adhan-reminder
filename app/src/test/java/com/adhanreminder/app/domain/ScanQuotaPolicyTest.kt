@@ -76,4 +76,19 @@ class ScanQuotaPolicyTest {
         assertFalse(ScanQuotaPolicy.isRescueExempt(lastTableDay, lastTableDay))
         assertFalse(ScanQuotaPolicy.isRescueExempt(lastTableDay, lastTableDay.minusDays(1)))
     }
+
+    // متابعة (و): الإعفاء من قائمة تواريخ أيام الجدول — ما تستعمله
+    // CaptureViewModel لإعادة الحساب عند كل تغيّر.
+    @Test fun rescueExemptForDaysFollowsLastDayOfSchedule() {
+        val dates = BuiltInTimetable.days.map { it.gregorianDate }
+        val lastTableDay = LocalDate.parse(BuiltInTimetable.days.last().gregorianDate)
+        assertFalse(ScanQuotaPolicy.isRescueExemptForDays(dates, lastTableDay))
+        assertTrue(ScanQuotaPolicy.isRescueExemptForDays(dates, lastTableDay.plusDays(1)))
+        assertTrue("no days at all means no schedule in force", ScanQuotaPolicy.isRescueExemptForDays(emptyList(), lastTableDay))
+        assertTrue("unparseable dates never block the muezzin", ScanQuotaPolicy.isRescueExemptForDays(listOf("not-a-date"), lastTableDay))
+        assertFalse(
+            "one bad date among good ones is ignored, not fatal",
+            ScanQuotaPolicy.isRescueExemptForDays(dates + "not-a-date", lastTableDay),
+        )
+    }
 }
