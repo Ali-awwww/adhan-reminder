@@ -54,18 +54,27 @@ class ShowcaseUpdateCheckerTest {
     }
 
     @Test
-    fun `manual check distinguishes network failure from up to date`() {
+    fun `manual check distinguishes network failure from bad response from up to date`() {
+        // متابعة (ب): غياب الرد فشل شبكة؛ ردّ مشوّه أو بلا apps ردّ غير صالح.
         assertEquals(
-            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailed,
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedNetwork,
             ShowcaseUpdateChecker.resolveManualCheckResult(null),
         )
         assertEquals(
-            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailed,
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedBadResponse,
             ShowcaseUpdateChecker.resolveManualCheckResult("not json"),
         )
         assertEquals(
-            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailed,
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedBadResponse,
             ShowcaseUpdateChecker.resolveManualCheckResult("{}"),
+        )
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedBadResponse,
+            ShowcaseUpdateChecker.resolveManualCheckResult("""{"apps":null}"""),
+        )
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedBadResponse,
+            ShowcaseUpdateChecker.resolveManualCheckResult("""["apps"]"""),
         )
         assertEquals(
             ShowcaseUpdateChecker.ManualUpdateCheckResult.UpToDate,
