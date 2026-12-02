@@ -107,20 +107,36 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         viewModelScope.launch {
-            // Rescue-scan exemption: no approved timetable in force (none yet, or
-            // the latest approved one has ended) means this scan is quota-exempt.
-            val approved = app.repository.getLatestApprovedSchedule()
-            val lastDay = approved?.let { schedule ->
-                app.repository.getPrayerDays(schedule.id)
-                    .mapNotNull { day -> runCatching { java.time.LocalDate.parse(day.gregorianDate) }.getOrNull() }
-                    .maxOrNull()
+            // Rescue-scan exemption, recomputed whenever the schedules change —
+            // not once at open (متابعة و): an approved timetable can expire
+            // while this screen is open, and the exemption must follow it.
+            // Time-based expiry while no schedule changes is covered by
+            // refreshQuotaExempt() (called from refreshClock() and from the
+            // screen's 60s ticker).
+            app.repository.observeSchedules().collect {
+                quotaExemptState.value = computeQuotaExempt()
             }
-            quotaExemptState.value = ScanQuotaPolicy.isRescueExempt(lastDay)
         }
+    }
+
+    /**
+     * Rescue-scan exemption from the current data: true when no approved
+     * timetable is in force (none yet, or the latest approved one has ended).
+     */
+    private suspend fun computeQuotaExempt(): Boolean {
+        val approved = app.repository.getLatestApprovedSchedule() ?: return true
+        val dayDates = app.repository.getPrayerDays(approved.id).map { it.gregorianDate }
+        return ScanQuotaPolicy.isRescueExemptForDays(dayDates)
+    }
+
+    /** Recompute the quota exemption now (schedule change, resume, ticker). */
+    fun refreshQuotaExempt() {
+        viewModelScope.launch { quotaExemptState.value = computeQuotaExempt() }
     }
 
     fun refreshClock() {
         session.refreshClock()
+        refreshQuotaExempt()
     }
 
     fun prepareCameraTarget(file: File, uri: Uri) {
@@ -271,4 +287,18 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
     companion object {
         private const val QUOTA_RESET_EPOCH = 2
     }
+}
+
+/**
+ * عنوان زر الإرسال في شاشة التصوير — منطق خالص حتى يُختبر.
+ *
+ * متابعة (أ): كان الفرع «انتظر Nث» مشروطاً بفترة التهدئة وحدها، فظهر زر
+ * مُمكَّن بعنوان «انتظر» لمسح معفى داخل التهدئة (النقر يعمل أصلاً لأن
+ * `canSend` صحيح). الآن «انتظر» لا تظهر إلا حين يكون الزر مغلقاً فعلاً
+ * (`!canSend`) — العنوان لا يناقض الحالة أبداً.
+ */
+fun captureSendLabel(busy: Boolean, canSend: Boolean, cooldownSeconds: Int, elapsedSeconds: Int): String = when {
+    busy -> "جارٍ التحليل… (${elapsedSeconds}ث)"
+    cooldownSeconds > 0 && !canSend -> "انتظر ${cooldownSeconds}ث"
+    else -> "إرسال للقراءة"
 }
