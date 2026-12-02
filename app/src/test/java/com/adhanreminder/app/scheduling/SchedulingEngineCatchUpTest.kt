@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import com.adhanreminder.app.AdhanApplication
 import com.adhanreminder.app.data.BuiltInTimetable
+import com.adhanreminder.app.data.local.AlarmOutcome
 import com.adhanreminder.app.data.local.MonthSchedule
 import com.adhanreminder.app.data.local.PrayerKey
 import com.adhanreminder.app.data.local.ScheduleStatus
@@ -21,7 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
-import java.time.LocalDate
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -30,8 +31,13 @@ import java.time.ZoneId
  * Catch-up integration: a Fajr alarm whose trigger passed while the phone was
  * "off" (2h10m ago) must produce exactly one «فاتك تذكير» notification, while
  * a stale (13h), a future, and an already-fired alarm produce none.
- * "Now" is 08:00 on the first table day, so every expectation derives from
- * the current built-in table.
+ * "Now" is today at Fajr + 2h (08:00 with the December table), anchored to
+ * the real wall clock: the missed alarm's trigger is always today, so the
+ * MISSED entry it logs survives the 30-day prune in logAlarmOutcome on any
+ * run date (a fixed 2026-12-10 anchor would be pruned after ≈2027-01-09).
+ * Times of day still come from the built-in table, so every expectation
+ * (adhan time = firstDay.fajr, date label = firstDay.gregorianDate) is
+ * unchanged; only the calendar day follows today.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -40,7 +46,9 @@ class SchedulingEngineCatchUpTest {
     private lateinit var app: AdhanApplication
     private val zone = ZoneId.systemDefault()
     private val firstDay = BuiltInTimetable.days.first()
-    private val nowDateTime = LocalDateTime.of(LocalDate.parse(firstDay.gregorianDate), LocalTime.of(8, 0))
+    // يوم الاختبار = اليوم الحقيقي (من ساعة الحائط)، ووقته = الفجر + ساعتين.
+    private val anchorDate = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate()
+    private val nowDateTime = LocalDateTime.of(anchorDate, LocalTime.parse(firstDay.fajr).plusHours(2))
     private val nowMillis = nowDateTime.atZone(zone).toInstant().toEpochMilli()
 
     @Before
@@ -74,9 +82,10 @@ class SchedulingEngineCatchUpTest {
             ),
         )
         app.repository.insertPrayerDays(BuiltInTimetable.toPrayerDays(scheduleId))
-        val firstDate = LocalDate.parse(firstDay.gregorianDate)
-        val fajrTrigger = triggerMillis(LocalDateTime.of(firstDate, LocalTime.parse(firstDay.fajr).minusMinutes(10)))
-        val futureTrigger = triggerMillis(LocalDateTime.of(firstDate, LocalTime.parse(firstDay.dhuhr).minusMinutes(10)))
+        // أوقات التشغيل من ساعات الجدول لكن على يوم الاختبار (اليوم الحقيقي)،
+        // لا على تاريخ الجدول الثابت — وإلا مات سجلّ «فاتك» بالحذف.
+        val fajrTrigger = triggerMillis(LocalDateTime.of(anchorDate, LocalTime.parse(firstDay.fajr).minusMinutes(10)))
+        val futureTrigger = triggerMillis(LocalDateTime.of(anchorDate, LocalTime.parse(firstDay.dhuhr).minusMinutes(10)))
         app.repository.insertAlarms(
             listOf(
                 // Missed: Fajr trigger 2h10m ago, never rang.
@@ -118,6 +127,25 @@ class SchedulingEngineCatchUpTest {
         assertTrue(!alarms.first { it.requestCode == 102 }.fired)
     }
 
+    // البند 73 + متابعة (هـ): الفائت يُسجَّل «فاتك» في سجلّ المنبهات —
+    // والفائت فقط: القديم خارج النافذة والقادم والمطلَق أصلاً لا تُسجَّل.
+    @Test fun missedAlarmIsRecordedInAlarmLog() = runBlocking {
+        seedScheduleWithAlarms()
+
+        MissedAlarmCatchUp.notifyMissed(app, app.repository, app.settings, nowMillis)
+
+        val log = app.repository.getAlarmLog()
+        assertEquals("exactly the one missed alarm is logged", 1, log.size)
+        val entry = log.first()
+        assertEquals(PrayerKey.FAJR, entry.prayerKey)
+        assertEquals(firstDay.gregorianDate, entry.gregorianDate)
+        assertEquals(101, entry.requestCode)
+        assertEquals(AlarmOutcome.MISSED, entry.outcome)
+        // وإن أُعيد اللحاق فلا يتكرر التسجيل: الصف صار مطلقاً.
+        MissedAlarmCatchUp.notifyMissed(app, app.repository, app.settings, nowMillis)
+        assertEquals(1, app.repository.getAlarmLog().size)
+    }
+
     @Test fun rescheduleAllCatchesUpMissedAlarmsBeforeWiping() = runBlocking {
         seedScheduleWithAlarms()
 
@@ -137,14 +165,13 @@ class SchedulingEngineCatchUpTest {
             ),
         )
         app.repository.insertPrayerDays(BuiltInTimetable.toPrayerDays(scheduleId))
-        val firstDate = LocalDate.parse(firstDay.gregorianDate)
         app.repository.insertAlarms(
             listOf(
                 ScheduledAlarm(
                     scheduleId = scheduleId,
                     prayerKey = PrayerKey.ASR,
                     gregorianDate = firstDay.gregorianDate,
-                    triggerAtMillis = triggerMillis(LocalDateTime.of(firstDate, LocalTime.parse(firstDay.dhuhr).minusMinutes(10))),
+                    triggerAtMillis = triggerMillis(LocalDateTime.of(anchorDate, LocalTime.parse(firstDay.dhuhr).minusMinutes(10))),
                     requestCode = 103,
                 ),
             ),
@@ -155,5 +182,6 @@ class SchedulingEngineCatchUpTest {
         assertEquals(0, count)
         assertEquals(0, postedCount())
         assertNull(postedMissed())
+        assertTrue("nothing missed means nothing logged", app.repository.getAlarmLog().isEmpty())
     }
 }
