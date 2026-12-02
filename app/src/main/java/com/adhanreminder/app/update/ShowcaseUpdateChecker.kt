@@ -151,8 +151,37 @@ object ShowcaseUpdateChecker {
      * صامت تماماً: أي خطأ (بلا إنترنت، مهلة، رد غير صالح) يعيد null دون رمي استثناء.
      */
     suspend fun fetchLatestUpdate(context: Context): UpdateInfo? {
+        val jsonText = fetchRawLatestJson(context) ?: return null
+        return parseLatestUpdate(jsonText)
+    }
+
+    /** نتيجة الفحص اليدوي: تفرّق بين «لا تحديث» وفشل الشبكة — الفشل لا يُعرض أبداً كـ «إصدارك هو الأحدث». */
+    sealed interface ManualUpdateCheckResult {
+        data object UpToDate : ManualUpdateCheckResult
+        data class Available(val update: UpdateInfo) : ManualUpdateCheckResult
+        data object CheckFailed : ManualUpdateCheckResult
+    }
+
+    /**
+     * يحوّل نص الرد (أو غيابه) إلى نتيجة فحص يدوي صادقة، دون أي شبكة:
+     * غياب الرد أو رد بلا مصفوفة apps يُعدّ فشلاً لا «محدَّثاً».
+     */
+    fun resolveManualCheckResult(jsonText: String?): ManualUpdateCheckResult {
+        val json = jsonText ?: return ManualUpdateCheckResult.CheckFailed
+        val hasApps = runCatching { JSONObject(json).optJSONArray("apps") }.getOrNull() != null
+        if (!hasApps) return ManualUpdateCheckResult.CheckFailed
+        val update = parseLatestUpdate(json) ?: return ManualUpdateCheckResult.UpToDate
+        return ManualUpdateCheckResult.Available(update)
+    }
+
+    /** الفحص اليدوي من الإعدادات: يعيد نتيجة صادقة تميّز فشل الشبكة عن «محدَّث». */
+    suspend fun fetchLatestUpdateResult(context: Context): ManualUpdateCheckResult =
+        resolveManualCheckResult(fetchRawLatestJson(context))
+
+    /** الشبكة فقط: يجلب نص /api/latest أو null عند أي فشل (بلا إنترنت، مهلة، رد غير صالح). */
+    private suspend fun fetchRawLatestJson(context: Context): String? {
         return try {
-            val json: String? = withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 var connection: HttpURLConnection? = null
                 try {
                     connection = URL(LATEST_URL).openConnection() as HttpURLConnection
@@ -171,8 +200,6 @@ object ShowcaseUpdateChecker {
                     connection?.disconnect()
                 }
             }
-            val jsonText = json ?: return null
-            parseLatestUpdate(jsonText)
         } catch (e: Exception) {
             null
         }
