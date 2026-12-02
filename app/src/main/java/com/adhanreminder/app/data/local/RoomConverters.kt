@@ -14,4 +14,10 @@ class RoomConverters {
 
     @TypeConverter
     fun stringToPrayerKey(value: String): PrayerKey = PrayerKey.valueOf(value)
+
+    @TypeConverter
+    fun alarmOutcomeToString(value: AlarmOutcome): String = value.name
+
+    @TypeConverter
+    fun stringToAlarmOutcome(value: String): AlarmOutcome = AlarmOutcome.valueOf(value)
 }
