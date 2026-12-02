@@ -92,4 +92,15 @@ object ScanQuotaPolicy {
      */
     fun isRescueExempt(lastApprovedDay: LocalDate?, today: LocalDate = LocalDate.now()): Boolean =
         lastApprovedDay == null || lastApprovedDay.isBefore(today)
+
+    /**
+     * الإعفاء نفسه من قائمة تواريخ أيام الجدول المعتمَد (نصوص yyyy-MM-dd):
+     * آخر يوم فيها هو آخر يوم سارٍ. تواريخ تالفة تُتجاهل — فإن لم يبقَ أي
+     * تاريخ صالح عُدّ الجدول منتهياً (معفى) بدل حجب المؤذن.
+     * تستعمله `CaptureViewModel` لإعادة حساب الإعفاء عند كل تغيّر.
+     */
+    fun isRescueExemptForDays(dayDates: List<String>, today: LocalDate = LocalDate.now()): Boolean {
+        val lastDay = dayDates.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.maxOrNull()
+        return isRescueExempt(lastDay, today)
+    }
 }
