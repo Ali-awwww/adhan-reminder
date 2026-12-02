@@ -6,13 +6,33 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 
 object NotificationChannels {
     const val RESCAN_ID = "rescan_reminder"
     const val UPDATE_ID = "app_updates"
+    const val MISSED_ID = "missed_alarms"
     private const val RING_PREFIX = "adhan_ring_v"
+
+    fun ensureMissed(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(MISSED_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(MISSED_ID, "تنبيهات فائتة", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "تنبيهات عن منبهات صلاة فاتت والهاتف مغلق"
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                },
+            )
+        }
+    }
+
+    /** هل يستطيع التطبيق عرض شاشة الرنين بملء الشاشة؟ قبل Android 14 لا يوجد هذا القيد. */
+    fun canUseFullScreenIntent(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return true
+        return context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+    }
 
     fun ensureRescan(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)

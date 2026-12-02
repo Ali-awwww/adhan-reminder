@@ -34,6 +34,17 @@ class SchedulingEngine(
     private val alarmManager = context.getSystemService(AlarmManager::class.java)
 
     suspend fun rescheduleAll(): Int = globalMutex.withLock {
+        // لحاق بالفائت قبل مسح المنبهات المخزنة: أي منبه لم يرن وفات وقته ضمن
+        // آخر 12 ساعة يُبلَّغ عنه بإشعار، ثم يُمسح مع الباقي وتُعاد الجدولة.
+        // أي فشل هنا يعود بنا إلى السلوك القديم (إعادة جدولة المستقبل فقط) —
+        // لا يمكنه أبداً أن يكسر الجدولة الطبيعية.
+        runCatching {
+            val zone = ZoneId.systemDefault()
+            val nowMillis = nowProvider(zone).atZone(zone).toInstant().toEpochMilli()
+            MissedAlarmCatchUp.notifyMissed(context, repository, settings, nowMillis)
+        }.onFailure { error ->
+            if (BuildConfig.DEBUG) android.util.Log.w(TAG, "Missed-alarm catch-up failed", error)
+        }
         cancelStoredAlarms()
         val schedule = repository.getLatestApprovedSchedule()
         if (schedule == null) {
@@ -263,6 +274,37 @@ class SchedulingEngine(
         private const val TAG = "SchedulingEngine"
         private val globalMutex = Mutex()
         internal var nowProvider: (ZoneId) -> LocalDateTime = { LocalDateTime.now(it) }
+
+        /**
+         * عدد «الأيام المنتهية بلا منبهات» في الجدول: أيام لا يبقى لها أي منبه
+         * قادم — كل أوقاتها في الماضي، أو كل خلاياها فارغة. يُعرض في الرئيسية
+         * وشاشة الجدول حتى لا يبدو الجدول كاملاً وهو منقوص (مثلاً جدول اعتُمد
+         * في منتصف الشهر: أيامه الأولى الماضية بلا منبهات).
+         */
+        fun countSkippedDays(
+            days: List<PrayerDay>,
+            reminderOffsetMinutes: Int,
+            zone: ZoneId = ZoneId.systemDefault(),
+            now: LocalDateTime = LocalDateTime.now(zone),
+        ): Int {
+            require(reminderOffsetMinutes in 1..60)
+            return days.count { day ->
+                val validated = ValidatedDay(
+                    date = runCatching { LocalDate.parse(day.gregorianDate) }.getOrNull(),
+                    gregorianDate = day.gregorianDate,
+                    hijriDay = day.hijriDay,
+                    times = PrayerTimes24(
+                        day.fajr.ifBlank { null },
+                        day.dhuhr.ifBlank { null },
+                        day.asr.ifBlank { null },
+                        day.maghrib.ifBlank { null },
+                        day.isha.ifBlank { null },
+                    ),
+                    flags = mutableListOf(),
+                )
+                AlarmCalculator.calculate(validated, reminderOffsetMinutes, zone, now).plans.isEmpty()
+            }
+        }
 
         fun canScheduleExactAlarms(context: Context): Boolean {
             val manager = context.getSystemService(AlarmManager::class.java) ?: return false
