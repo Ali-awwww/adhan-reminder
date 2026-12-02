@@ -10,6 +10,7 @@ object RepositoryFactory {
             monthScheduleDao = database.monthScheduleDao(),
             prayerDayDao = database.prayerDayDao(),
             scheduledAlarmDao = database.scheduledAlarmDao(),
+            alarmLogDao = database.alarmLogDao(),
         )
     }
 }
