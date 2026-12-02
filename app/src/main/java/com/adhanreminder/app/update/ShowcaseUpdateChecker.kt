@@ -3,6 +3,7 @@ package com.adhanreminder.app.update
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.adhanreminder.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -26,10 +27,13 @@ import java.util.Locale
 object ShowcaseUpdateChecker {
 
     /**
-     * الإصدار الحالي للتطبيق.
-     * يجب رفع هذا الرقم مع كل إصدار جديد (ومعه versionName في gradle.properties).
+     * الإصدار الحالي للتطبيق — يُقرأ من BuildConfig.VERSION_NAME فلا يحتاج
+     * رفعاً يدوياً مع كل إصدار. كان هنا ثابت مكتوب يدوياً ("1.1.1") يجب رفعه
+     * مع كل إصدار؛ نسيانه كان سيُظهر بطاقة «يوجد تحديث جديد» دائمة بعد
+     * التحديث — وهو الخطأ نفسه الذي أصاب وكيل الهاتف في v1.0.15.
      */
-    const val CURRENT_VERSION = "1.1.1"
+    val CURRENT_VERSION: String
+        get() = BuildConfig.VERSION_NAME
 
     /** اسم المستودع كما يظهر في حقل repo ضمن واجهة أحدث الإصدارات. */
     const val REPO_SLUG = "adhan-reminder"
