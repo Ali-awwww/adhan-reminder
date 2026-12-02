@@ -50,21 +50,14 @@ import java.time.format.DateTimeFormatter
 @Config(sdk = [34])
 class CaptureToAlarmFlowTest {
 
-    companion object {
-        // The month name has no programmatic source in BuiltInTimetable — it must
-        // match the current built-in table's month; update it when the table changes.
-        private const val TEST_MONTH_NAME = "رجب"
-        private const val TEST_MONTH_YEAR = 1448
-    }
-
     @get:Rule
     val composeRule = createEmptyComposeRule()
 
     private lateinit var app: AdhanApplication
 
     // The test day derives from the current built-in table, so the expectations
-    // follow the table when it changes (v1.1.2 replaced Jumada II 1448 with
-    // Rajab 1448 and the old hardcoded date could never appear).
+    // follow the table when it changes (a hardcoded date from a past table
+    // could never appear).
     private val testDay = BuiltInTimetable.days.first()
 
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -176,7 +169,7 @@ class CaptureToAlarmFlowTest {
                 assertNotNull("Expected an approved schedule in database", approved)
                 approved!!
                 assertEquals(ScheduleStatus.APPROVED, approved.status)
-                assertEquals("$TEST_MONTH_NAME $TEST_MONTH_YEAR", approved.hijriMonthLabel)
+                assertEquals("${BuiltInTimetable.MONTH_NAME} ${BuiltInTimetable.HIJRI_YEAR}", approved.hijriMonthLabel)
 
                 val savedDays = app.repository.getPrayerDays(approved.id)
                 assertEquals(BuiltInTimetable.days.size, savedDays.size)
@@ -271,8 +264,8 @@ class CaptureToAlarmFlowTest {
         }
         return JSONObject()
             .put("error", JSONObject.NULL)
-            .put("hijriMonthName", TEST_MONTH_NAME)
-            .put("hijriYear", TEST_MONTH_YEAR)
+            .put("hijriMonthName", BuiltInTimetable.MONTH_NAME)
+            .put("hijriYear", BuiltInTimetable.HIJRI_YEAR)
             .put("fajrNoteMinutes", JSONObject.NULL)
             .put("days", daysArray)
             .put("flags", JSONArray())
