@@ -47,4 +47,17 @@ class SchedulingEngineTest {
         val first = LocalDate.parse(BuiltInTimetable.days.first().gregorianDate)
         assertEquals(1, SchedulingEngine.countSkippedDays(listOf(blank), 10, zone, LocalDateTime.of(first, LocalTime.of(0, 0))))
     }
+
+    // متابعة (ج): مفتاح التخزين لكل دقيقة — نفس الدقيقة مفتاح واحد،
+    // والدقيقة التالية مفتاح مختلف (فقط عندها يعاد الحساب).
+    @Test fun skippedDaysCacheMinuteBucketsByMinute() {
+        val minute = 1_767_000_000_000L
+        assertEquals(SchedulingEngine.skippedDaysCacheMinute(minute), SchedulingEngine.skippedDaysCacheMinute(minute + 59_999L))
+        assertEquals(SchedulingEngine.skippedDaysCacheMinute(minute), SchedulingEngine.skippedDaysCacheMinute(minute + 1_000L))
+        assertEquals(
+            "the next minute must be a different key",
+            SchedulingEngine.skippedDaysCacheMinute(minute) + 1,
+            SchedulingEngine.skippedDaysCacheMinute(minute + 60_000L),
+        )
+    }
 }
