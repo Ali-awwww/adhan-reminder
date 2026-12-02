@@ -8,6 +8,7 @@ import com.adhanreminder.app.MainActivity
 import com.adhanreminder.app.R
 import com.adhanreminder.app.data.AdhanRepository
 import com.adhanreminder.app.data.SettingsRepository
+import com.adhanreminder.app.data.local.AlarmOutcome
 import com.adhanreminder.app.data.local.ScheduledAlarm
 import kotlinx.coroutines.flow.first
 import java.time.Instant
@@ -44,6 +45,16 @@ object MissedAlarmCatchUp {
     /**
      * يعلّم المنبهات الفائتة كمطلقة وينشر إشعاراً بها. يعيد عدد المنبهات
      * الفائتة التي أُبلغ عنها (0 إن لم يكن هناك فائت أو لا جدول معتمَد).
+     *
+     * الترتيب مقصود (متابعة هـ من مراجعة v1.1.3):
+     * 1. تُسجَّل الفائتات في سجلّ المنبهات أولاً — الأثر يبقى حتى إن فشل
+     *    النشر، فلا يضيع اللحاق بصمت.
+     * 2. يُنشر الإشعار.
+     * 3. تُعلَّم كمطلقة بعد النشر فقط — إن فشل النشر بقيت غير مطلقة
+     *    (وسجلّها شاهد)، بدل أن تُعلَّم قبله وتضيع.
+     * إن رمى النشر استثناءً ينتشر للمتصل (الذي يغلّفه بـ runCatching في
+     * `rescheduleAll`) — والمنبهات الفائتة تُمسح مع إعادة الجدولة، لكن
+     * سجلّها في شاشة الفحص يحفظ الخبر.
      */
     suspend fun notifyMissed(
         context: Context,
@@ -54,9 +65,18 @@ object MissedAlarmCatchUp {
         val schedule = repository.getLatestApprovedSchedule() ?: return 0
         val missed = findMissed(repository.getPendingAlarms(schedule.id), nowMillis)
         if (missed.isEmpty()) return 0
-        missed.forEach { repository.setAlarmFired(it.id, true) }
+        missed.forEach { alarm ->
+            repository.logAlarmOutcome(
+                alarm.prayerKey,
+                alarm.gregorianDate,
+                alarm.triggerAtMillis,
+                alarm.requestCode,
+                AlarmOutcome.MISSED,
+            )
+        }
         val offsetMinutes = settings.reminderOffsetMinutes.first()
         postMissedNotification(context, missed, offsetMinutes)
+        missed.forEach { repository.setAlarmFired(it.id, true) }
         return missed.size
     }
 
