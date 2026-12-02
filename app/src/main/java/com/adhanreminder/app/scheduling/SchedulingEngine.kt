@@ -8,11 +8,13 @@ import android.content.Intent
 import com.adhanreminder.app.BuildConfig
 import com.adhanreminder.app.data.AdhanRepository
 import com.adhanreminder.app.data.SettingsRepository
+import com.adhanreminder.app.data.local.MonthSchedule
 import com.adhanreminder.app.data.local.PrayerDay
 import com.adhanreminder.app.data.local.ScheduleStatus
 import com.adhanreminder.app.data.local.ScheduledAlarm
 import com.adhanreminder.app.domain.AlarmCalculator
 import com.adhanreminder.app.domain.PrayerTimes24
+import com.adhanreminder.app.domain.PrayerTimesCalculator
 import com.adhanreminder.app.domain.ScheduleConflictReport
 import com.adhanreminder.app.domain.ScheduleConflictResolver
 import com.adhanreminder.app.domain.ScheduleDaySnapshot
@@ -40,9 +42,21 @@ class SchedulingEngine(
         }
         val days = repository.getPrayerDays(schedule.id)
         val count = scheduleDays(schedule.id, days)
-        RescanReminder.schedule(context, repository, settings, schedule.id, days)
-        if (BuildConfig.DEBUG) android.util.Log.d(TAG, "rescheduled count=$count")
-        count
+        if (count > 0) {
+            RescanReminder.schedule(context, repository, settings, schedule.id, days)
+            if (BuildConfig.DEBUG) android.util.Log.d(TAG, "rescheduled count=$count")
+            return@withLock count
+        }
+        // لا صلاة قادمة في الجدول المعتمَد: انتهى الجدول كاملاً. لا نصمت أبداً —
+        // نولّد تغطية محسوبة فلكياً (طريقة رابطة العالم الإسلامي) لتبقى المنبهات
+        // تعمل، ويبقى تذكير إعادة التصوير يطلب تصوير الجدول المطبوع الرسمي.
+        // أي فشل هنا يعود بنا إلى السلوك القديم (0 منبهات) فقط — لا يمكنه أبداً
+        // أن يكسر الجدولة الطبيعية، فهو محصور في حالة كانت نتيجتها صفراً أصلاً.
+        val fallbackCount = runCatching { scheduleCalculatedFallback() }.getOrElse { error ->
+            if (BuildConfig.DEBUG) android.util.Log.w(TAG, "Calculated fallback failed", error)
+            0
+        }
+        fallbackCount
     }
 
     suspend fun rescheduleDay(date: String): Int = globalMutex.withLock {
@@ -121,6 +135,50 @@ class SchedulingEngine(
 
     suspend fun countFutureAlarms(scheduleId: Long): Int =
         repository.getPendingAlarms(scheduleId).count { it.triggerAtMillis > System.currentTimeMillis() }
+
+    /**
+     * شبكة الأمان الأخيرة عند انتهاء الجدول المعتمَد كاملاً: يولّد تغطية محسوبة
+     * فلكياً لثلاثين يوماً قادمة ويعتمدها، فتستمر المنبهات بدل الصمت. الجدول
+     * السابق يُنزَّل إلى ARCHIVED (لا يُحذف)، والجدول المحسوب موسوم بوضوح بأنه
+     * محسوب، وتذكير إعادة التصوير يُجدول قبل نهاية التغطية المحسوبة بثلاثة
+     * أيام ليطلب تصوير الجدول المطبوع الرسمي. عند انتهاء التغطية المحسوبة
+     * أيضاً تُولَّد تغطية جديدة — المنبهات لا تتوقف أبداً بعد اليوم.
+     */
+    private suspend fun scheduleCalculatedFallback(): Int {
+        val schedule = repository.getLatestApprovedSchedule() ?: return 0
+        val days = repository.getPrayerDays(schedule.id)
+        val last = days.mapNotNull { runCatching { LocalDate.parse(it.gregorianDate) }.getOrNull() }.maxOrNull() ?: return 0
+        if (!last.isBefore(LocalDate.now())) return 0
+        val start = LocalDate.now().plusDays(1)
+        val calculated = PrayerTimesCalculator.calculateDays(start, PrayerTimesCalculator.FALLBACK_DAYS)
+        if (calculated.isEmpty()) return 0
+        repository.demoteAllApprovedSchedules()
+        val scheduleId = repository.insertSchedule(
+            MonthSchedule(
+                hijriMonthLabel = PrayerTimesCalculator.FALLBACK_LABEL,
+                createdAtMillis = System.currentTimeMillis(),
+                status = ScheduleStatus.APPROVED,
+            ),
+        )
+        val entities = calculated.map { day ->
+            PrayerDay(
+                scheduleId = scheduleId,
+                gregorianDate = day.gregorianDate,
+                hijriDay = null,
+                fajr = day.fajr,
+                dhuhr = day.dhuhr,
+                asr = day.asr,
+                maghrib = day.maghrib,
+                isha = day.isha,
+                reviewFlagsJson = "[]",
+            )
+        }
+        repository.insertPrayerDays(entities)
+        val count = scheduleDays(scheduleId, entities)
+        RescanReminder.schedule(context, repository, settings, scheduleId, entities)
+        if (BuildConfig.DEBUG) android.util.Log.d(TAG, "calculated fallback count=$count from=$start")
+        count
+    }
 
     private suspend fun cancelStoredAlarms() {
         repository.getAllAlarms().forEach(::cancelAlarm)
