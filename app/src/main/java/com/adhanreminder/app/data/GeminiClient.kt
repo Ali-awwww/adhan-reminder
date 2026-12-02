@@ -137,12 +137,13 @@ class GeminiClient internal constructor(
                 "gregorianDate" to Schema.string(description = "Gregorian date in yyyy-MM-dd format"),
                 "hijriDay" to Schema.integer(description = "Hijri day number", nullable = true),
                 "fajr" to timeEntrySchema,
+                "sunrise" to timeEntrySchema,
                 "dhuhr" to timeEntrySchema,
                 "asr" to timeEntrySchema,
                 "maghrib" to timeEntrySchema,
                 "isha" to timeEntrySchema,
             ),
-            optionalProperties = listOf("hijriDay"),
+            optionalProperties = listOf("hijriDay", "sunrise"),
         )
     }
 

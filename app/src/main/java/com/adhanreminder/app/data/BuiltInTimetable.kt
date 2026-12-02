@@ -41,6 +41,10 @@ data class BuiltInDay(
 object BuiltInTimetable {
     const val LABEL = "جدول السفيرة — رجب 1448 (محسوب فلكياً)"
 
+    /** اسم الشهر الهجري وسنته في الجدول المدمج الحالي — تُحدَّث مع الجدول ومع [LABEL]. */
+    const val MONTH_NAME = "رجب"
+    const val HIJRI_YEAR = 1448
+
     /** بادئة كل تسميات الجداول المدمجة (رسمية كانت أو محسوبة). */
     const val BUILT_IN_LABEL_PREFIX = "جدول السفيرة — "
 
