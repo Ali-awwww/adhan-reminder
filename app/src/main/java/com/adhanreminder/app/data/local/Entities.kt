@@ -71,3 +71,36 @@ data class ScheduledAlarm(
 enum class ScheduleStatus { DRAFT, APPROVED, ARCHIVED }
 
 enum class PrayerKey { FAJR, DHUHR, ASR, MAGHRIB, ISHA }
+
+/**
+ * نتيجة المنبه كما تُسجَّل في سجلّ المنبهات (البند 73).
+ * - FIRED: رنّ بالمسار الطبيعي (إشعار + شاشة رنين).
+ * - MISSED: فات وقته دون أن يرنّ (وجده اللحاق في `MissedAlarmCatchUp`).
+ * - NOTIFICATION_BLOCKED: رنّ والإشعارات معطلة (البند 69) — رنين مباشر
+ *   بلا إشعار، يُسجَّل حتى لا يمرّ بصمت.
+ */
+enum class AlarmOutcome { FIRED, MISSED, NOTIFICATION_BLOCKED }
+
+/**
+ * سطر في «سجلّ المنبهات» (البند 73). يُسجَّل عند الرنين وعند اللحاق
+ * بالفائت، ويبقى 30 يوماً ثم يُحذف. المنبهات المخزنة نفسها تُمسح عند كل
+ * إعادة جدولة، فلا يصلح الاعتماد عليها سجلاً — لهذا جدول مستقل.
+ * القيد الفريد (requestCode, triggerAtMillis) يمنع تسجيل المنبه نفسه
+ * مرتين (إعادة بث مثلاً) — الإدخال المكرر يُتجاهل بصمت.
+ */
+@Entity(
+    tableName = "alarm_log",
+    indices = [
+        Index(value = ["triggerAtMillis"]),
+        Index(value = ["requestCode", "triggerAtMillis"], unique = true),
+    ],
+)
+data class AlarmLogEntry(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val prayerKey: PrayerKey,
+    val gregorianDate: String,
+    val triggerAtMillis: Long,
+    val requestCode: Int,
+    val outcome: AlarmOutcome,
+    val recordedAtMillis: Long,
+)
