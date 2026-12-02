@@ -1,5 +1,6 @@
 package com.adhanreminder.app.update
 
+import com.adhanreminder.app.BuildConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -43,5 +44,12 @@ class ShowcaseUpdateCheckerTest {
             ShowcaseUpdateChecker.firstNewsLine("\nإضافة فحص التحديث داخل التطبيق.\n- تفعيل آخر.\n")
         )
         assertEquals("", ShowcaseUpdateChecker.firstNewsLine("  \n "))
+    }
+
+    @Test
+    fun `current version always equals the shipped version name`() {
+        // يثبّت إصلاح v1.1.2: لا رقم مكتوب يدوياً هنا أبداً — إن عاد ثابت يدوي
+        // قديم فشل هذا الاختبار قبل أن تصل بطاقة تحديث كاذبة إلى المؤذن.
+        assertEquals(BuildConfig.VERSION_NAME, ShowcaseUpdateChecker.CURRENT_VERSION)
     }
 }
