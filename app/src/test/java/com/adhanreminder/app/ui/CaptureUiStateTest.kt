@@ -3,6 +3,8 @@ package com.adhanreminder.app.ui
 import com.adhanreminder.app.domain.ScanQuotaPolicy
 import com.adhanreminder.app.domain.ScanQuotaRecord
 import com.adhanreminder.app.ui.screens.CaptureUiState
+import com.adhanreminder.app.ui.screens.captureSendLabel
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -55,6 +57,25 @@ class CaptureUiStateTest {
         val state = CaptureUiState(quotaRecord = ScanQuotaRecord(), quotaExempt = true, nowMillis = NOW)
         assertTrue(state.canSend)
         assertFalse(state.showBlockReason)
+    }
+
+    // متابعة (أ): عنوان زر الإرسال — «انتظر Nث» لا تظهر إلا حين يكون
+    // الزر مغلقاً فعلاً؛ مسح معفى داخل التهدئة زرّه مُمكَّن وعنوانه «إرسال».
+    @Test fun sendLabelWaitsOnlyWhenButtonIsDisabled() {
+        assertEquals("إرسال للقراءة", captureSendLabel(busy = false, canSend = true, cooldownSeconds = 0, elapsedSeconds = 0))
+        assertEquals(
+            "exempt scan inside cooldown is sendable, so no 'wait' title",
+            "إرسال للقراءة",
+            captureSendLabel(busy = false, canSend = true, cooldownSeconds = 7, elapsedSeconds = 0),
+        )
+        assertEquals(
+            "انتظر 7ث",
+            captureSendLabel(busy = false, canSend = false, cooldownSeconds = 7, elapsedSeconds = 0),
+        )
+        assertEquals(
+            "جارٍ التحليل… (12ث)",
+            captureSendLabel(busy = true, canSend = true, cooldownSeconds = 0, elapsedSeconds = 12),
+        )
     }
 
     private fun exhaustedRecord(): ScanQuotaRecord {
