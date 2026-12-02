@@ -1,17 +1,23 @@
 package com.adhanreminder.app.data
 
+import com.adhanreminder.app.data.local.AlarmLogDao
+import com.adhanreminder.app.data.local.AlarmLogEntry
+import com.adhanreminder.app.data.local.AlarmOutcome
 import com.adhanreminder.app.data.local.MonthSchedule
 import com.adhanreminder.app.data.local.MonthScheduleDao
 import com.adhanreminder.app.data.local.PrayerDay
 import com.adhanreminder.app.data.local.PrayerDayDao
+import com.adhanreminder.app.data.local.PrayerKey
 import com.adhanreminder.app.data.local.ScheduledAlarm
 import com.adhanreminder.app.data.local.ScheduledAlarmDao
+import com.adhanreminder.app.domain.AlarmLog
 import kotlinx.coroutines.flow.Flow
 
 class AdhanRepository(
     private val monthScheduleDao: MonthScheduleDao,
     private val prayerDayDao: PrayerDayDao,
     private val scheduledAlarmDao: ScheduledAlarmDao,
+    private val alarmLogDao: AlarmLogDao,
 ) {
     fun observeSchedules(): Flow<List<MonthSchedule>> = monthScheduleDao.observeAll()
     fun observeSchedule(scheduleId: Long): Flow<MonthSchedule?> = monthScheduleDao.observeById(scheduleId)
@@ -48,9 +54,44 @@ class AdhanRepository(
     suspend fun deleteAlarmsForDate(scheduleId: Long, date: String) = scheduledAlarmDao.deleteForDate(scheduleId, date)
     suspend fun deleteAllAlarms() = scheduledAlarmDao.deleteAll()
 
+    /** سجلّ المنبهات (البند 73): الأحدث أولاً. */
+    fun observeAlarmLog(): Flow<List<AlarmLogEntry>> = alarmLogDao.observeAll()
+
+    suspend fun getAlarmLog(): List<AlarmLogEntry> = alarmLogDao.getAll()
+
+    /**
+     * يسجّل نتيجة منبه ويحذف ما تجاوز 30 يوماً. لا يرمي أبداً: السجلّ
+     * تشخيص، فإن فشل التسجيل (قرص ممتلئ مثلاً) لا يجوز أن يكسر الرنين
+     * أو اللحاق — المتصلون يعتمدون على هذا.
+     */
+    suspend fun logAlarmOutcome(
+        prayerKey: PrayerKey,
+        gregorianDate: String,
+        triggerAtMillis: Long,
+        requestCode: Int,
+        outcome: AlarmOutcome,
+    ) {
+        runCatching {
+            alarmLogDao.insert(
+                AlarmLogEntry(
+                    prayerKey = prayerKey,
+                    gregorianDate = gregorianDate,
+                    triggerAtMillis = triggerAtMillis,
+                    requestCode = requestCode,
+                    outcome = outcome,
+                    recordedAtMillis = System.currentTimeMillis(),
+                ),
+            )
+            alarmLogDao.deleteOlderThan(AlarmLog.pruneCutoff(System.currentTimeMillis()))
+        }
+    }
+
+    suspend fun deleteAlarmLog() = alarmLogDao.deleteAll()
+
     suspend fun deleteAllData() {
         scheduledAlarmDao.deleteAll()
         prayerDayDao.deleteAll()
         monthScheduleDao.deleteAll()
+        alarmLogDao.deleteAll()
     }
 }
