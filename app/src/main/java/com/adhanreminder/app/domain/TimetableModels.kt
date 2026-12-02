@@ -17,6 +17,8 @@ data class RawPrayerDay(
     val gregorianDate: String,
     val hijriDay: Int?,
     val fajr: RawTime,
+    /** الشروق للتحقق فقط (الفجر قبل الشروق) — لا يُجدول له منبه أبداً ولا يُحفظ في قاعدة البيانات. */
+    val sunrise: RawTime = RawTime(null, null),
     val dhuhr: RawTime,
     val asr: RawTime,
     val maghrib: RawTime,

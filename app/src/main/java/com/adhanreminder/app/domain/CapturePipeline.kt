@@ -56,6 +56,8 @@ class CapturePipeline(
     private val saveValidatedSchedule: suspend (ParsedTimetable, ValidatedTimetable) -> PersistedDraftResult,
     private val nowMillisProvider: () -> Long = { System.currentTimeMillis() },
     private val todayProvider: () -> LocalDate = { LocalDate.now() },
+    /** true when this scan rescues an expired/missing timetable — quota checks and deduction are skipped. */
+    private val isQuotaExempt: () -> Boolean = { false },
 ) {
     suspend fun execute(
         initialDiagnostics: CaptureDiagnostics = CaptureDiagnostics(),
@@ -66,8 +68,11 @@ class CapturePipeline(
         return try {
             val initialNow = nowMillisProvider()
             val initialToday = todayProvider()
+            // Quota is reviewed twice: before preparing the image and again right
+            // before the AI call (a rescue scan skips both checks by design).
+            val quotaExempt = isQuotaExempt()
             val preStatus = ScanQuotaPolicy.evaluate(getQuotaRecord(), initialNow, initialToday)
-            if (!preStatus.canScan) {
+            if (!quotaExempt && !preStatus.canScan) {
                 val reason = preStatus.blockReasonAr ?: "تعذر الإرسال حالياً."
                 diag = diag.copy(statusDetail = reason)
                 onDiagnostics(diag)
@@ -104,7 +109,7 @@ class CapturePipeline(
             val attemptCheckNow = nowMillisProvider()
             val attemptCheckToday = todayProvider()
             val attemptStatus = ScanQuotaPolicy.evaluate(getQuotaRecord(), attemptCheckNow, attemptCheckToday)
-            if (!attemptStatus.canScan) {
+            if (!quotaExempt && !attemptStatus.canScan) {
                 val reason = attemptStatus.blockReasonAr ?: "تعذر الإرسال حالياً."
                 diag = diag.copy(statusDetail = reason)
                 onDiagnostics(diag)
@@ -206,8 +211,9 @@ class CapturePipeline(
 
             val validated = TimetableValidator.validate(parsed)
             val saved = saveValidatedSchedule(parsed, validated)
-            // Deduct quota only when a valid prayer timetable was successfully extracted and saved.
-            recordScanAttempt(nowMillisProvider(), todayProvider())
+            // Deduct quota only when a valid prayer timetable was successfully extracted and saved,
+            // and never for a rescue scan (expired/missing timetable) or a failed extraction.
+            if (!quotaExempt) recordScanAttempt(nowMillisProvider(), todayProvider())
             diag = diag.copy(
                 attempts = result.attempts,
                 statusDetail = "تم التحقق وحفظ ${saved.dayCount} يوماً بنجاح",

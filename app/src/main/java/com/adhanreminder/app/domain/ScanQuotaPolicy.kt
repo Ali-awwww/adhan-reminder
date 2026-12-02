@@ -83,4 +83,13 @@ object ScanQuotaPolicy {
             lastAttemptMillis = nowMillis,
         )
     }
+
+    /**
+     * هل هذه القراءة معفاة من الحصة («قراءة إنقاذ»)؟ نعم عندما لا يوجد جدول
+     * معتمَد سارٍ — إما لا جدول أصلاً، أو آخر يوم في آخر جدول معتمَد في الماضي.
+     * المؤذن يجب ألا يُحجب أبداً عن تصوير الجدول الجديد في أسبوع الانتهاء
+     * بسبب حصة شهرية مستنفدة. القراءة المعفاة لا تُخصم من الرصيد أيضاً.
+     */
+    fun isRescueExempt(lastApprovedDay: LocalDate?, today: LocalDate = LocalDate.now()): Boolean =
+        lastApprovedDay == null || lastApprovedDay.isBefore(today)
 }

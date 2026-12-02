@@ -5,11 +5,38 @@ import java.time.temporal.ChronoUnit
 
 object TimetableValidator {
     const val MAX_DAY_TO_DAY_CHANGE_MINUTES = 5
+
+    /** حقول الصلوات الخمس — الوحيدة التي لها خلية قابلة للتعديل في شاشة المراجعة. */
+    val PRAYER_FIELDS = setOf("fajr", "dhuhr", "asr", "maghrib", "isha")
     val ADVISORY_FIELDS = setOf("month", "date")
+
+    /**
+     * قائمة الحقول المعروفة لملاحظات المراجعة — أي حقل خارجها (مثلاً ما قد
+     * يبتدعه النموذج: "sunrise" أو "note" أو حقل فارغ) لا يمنع الاعتماد أبداً:
+     * لا إلزامي ولا إرشادي، ويُعرض كملاحظة إرشادية فقط. بدون هذه القائمة كان
+     * أي حقل مجهول إلزامياً ضمناً (`field !in ADVISORY_FIELDS`) فيحجب زر
+     * «اعتماد وجدولة الشهر» إلى الأبد دون خلية يمكن تعديلها لإزالته.
+     */
+    val KNOWN_FLAG_FIELDS = PRAYER_FIELDS + "day" + ADVISORY_FIELDS
+
+    fun isKnownFlag(flag: ReviewFlag): Boolean = flag.field in KNOWN_FLAG_FIELDS
 
     fun isAdvisoryFlag(flag: ReviewFlag): Boolean = flag.field in ADVISORY_FIELDS
 
-    fun isMandatoryFlag(flag: ReviewFlag): Boolean = flag.field !in ADVISORY_FIELDS
+    fun isMandatoryFlag(flag: ReviewFlag): Boolean =
+        flag.field in PRAYER_FIELDS || flag.field == "day"
+
+    /**
+     * الفجر قبل الشروق؟ true أيضاً عند غياب إحدى القيمتين أو تعذّر قراءتها —
+     * لا يمكن إثبات الخطأ بلا بيانات، فلا يُعلَّم اليوم. false فقط عندما تُقرأ
+     * القيمتان معاً والفجر مساوٍ للشروق أو بعده (خلط أعمدة محتمل).
+     */
+    fun isFajrBeforeSunrise(fajr: String?, sunrise: String?): Boolean {
+        if (fajr == null || sunrise == null) return true
+        val fajrMinutes = runCatching { fajr.toMinutes() }.getOrNull() ?: return true
+        val sunriseMinutes = runCatching { sunrise.toMinutes() }.getOrNull() ?: return true
+        return fajrMinutes < sunriseMinutes
+    }
 
     fun hasValidPrayerOrder(times: PrayerTimes24): Boolean {
         val values = listOf(times.fajr, times.dhuhr, times.asr, times.maghrib, times.isha)
@@ -32,6 +59,7 @@ object TimetableValidator {
                 parseCell(raw.gregorianDate, "isha", raw.isha, flags),
             )
             validateOrder(raw.gregorianDate, times, flags)
+            validateFajrSunrise(raw.gregorianDate, times.fajr, raw.sunrise, flags)
             ValidatedDay(date, raw.gregorianDate, raw.hijriDay, times, flags.distinct().toMutableList())
         }
         if (days.size !in 28..31) {
@@ -64,6 +92,18 @@ object TimetableValidator {
         if (values.any { it == null }) return
         if (!hasValidPrayerOrder(times)) {
             flags.add(ReviewFlag(date, "day", "ترتيب أوقات الصلاة داخل اليوم غير منطقي"))
+        }
+    }
+
+    /**
+     * الفجر قبل الشروق — أرخص كاشف لخلط الأعمدة. الشروق اختياري: إن لم
+     * يُستخرج (أو تعذّرت قراءته) يُتخطى الفحص بصمت. العلم إلزامي على حقل
+     * "fajr" حتى يمكن إزالته بتعديل خلية الفجر في شاشة المراجعة.
+     */
+    private fun validateFajrSunrise(date: String, fajr: String?, sunrise: RawTime, flags: MutableList<ReviewFlag>) {
+        val sunriseParsed = ExtractionParser.parseTime(sunrise.time, sunrise.period).getOrNull() ?: return
+        if (!isFajrBeforeSunrise(fajr, sunriseParsed)) {
+            flags.add(ReviewFlag(date, "fajr", "وقت الفجر ($fajr) ليس قبل الشروق ($sunriseParsed) — راجع أعمدة الجدول"))
         }
     }
 

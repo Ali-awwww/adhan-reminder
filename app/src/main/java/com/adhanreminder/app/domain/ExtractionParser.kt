@@ -29,6 +29,7 @@ object ExtractionParser {
                     gregorianDate = date,
                     hijriDay = item.optNullableInt("hijriDay"),
                     fajr = parseRawTime(item, "fajr"),
+                    sunrise = parseRawTime(item, "sunrise"),
                     dhuhr = parseRawTime(item, "dhuhr"),
                     asr = parseRawTime(item, "asr"),
                     maghrib = parseRawTime(item, "maghrib"),
