@@ -3,6 +3,7 @@ package com.adhanreminder.app.domain
 import com.adhanreminder.app.data.BuiltInTimetable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -90,6 +91,54 @@ class TimetableValidatorTest {
             ParsedTimetable(BuiltInTimetable.MONTH_NAME, BuiltInTimetable.HIJRI_YEAR, null, days, emptyList()),
         )
         assertTrue(result.days.first().flags.none { it.field == "fajr" })
+    }
+
+    // متابعة (د): تعديل خلية الفجر يعيد فحص الفجر قبل الشروق — الشروق
+    // يُستخرج من نص العلم نفسه (لا يُخزَّن في PrayerDay).
+    @Test fun editingFajrToValidTimeClearsSunriseFlag() {
+        val tableDay = BuiltInTimetable.days.first()
+        val flag = ReviewFlag(
+            tableDay.gregorianDate, "fajr",
+            TimetableValidator.fajrSunriseFlagReason("08:00", tableDay.sunrise),
+        )
+        assertEquals(
+            "correcting Fajr to before sunrise must clear the flag",
+            null,
+            TimetableValidator.fajrSunriseFlagAfterEdit(listOf(flag), tableDay.fajr),
+        )
+    }
+
+    @Test fun reenteringSameWrongFajrKeepsSunriseFlag() {
+        val tableDay = BuiltInTimetable.days.first()
+        val flag = ReviewFlag(
+            tableDay.gregorianDate, "fajr",
+            TimetableValidator.fajrSunriseFlagReason("08:00", tableDay.sunrise),
+        )
+        val kept = TimetableValidator.fajrSunriseFlagAfterEdit(listOf(flag), "08:00")
+        assertNotNull("re-entering the same wrong Fajr must NOT clear the flag", kept)
+        assertEquals(tableDay.sunrise, TimetableValidator.extractSunriseFromFajrFlagReason(kept!!.reason))
+        assertTrue(kept.reason.contains("08:00"))
+        assertTrue(kept.reason.contains(tableDay.sunrise))
+        assertTrue(TimetableValidator.isMandatoryFlag(kept))
+    }
+
+    @Test fun editingFajrToAnotherWrongTimeUpdatesFlagReason() {
+        val tableDay = BuiltInTimetable.days.first()
+        val flag = ReviewFlag(
+            tableDay.gregorianDate, "fajr",
+            TimetableValidator.fajrSunriseFlagReason("08:00", tableDay.sunrise),
+        )
+        val kept = TimetableValidator.fajrSunriseFlagAfterEdit(listOf(flag), "07:45")
+        assertNotNull(kept)
+        assertTrue(kept!!.reason.contains("07:45"))
+    }
+
+    @Test fun fajrFlagWithoutSunriseInReasonIsNotRechecked() {
+        val firstDate = BuiltInTimetable.days.first().gregorianDate
+        val otherFlag = ReviewFlag(firstDate, "fajr", "ملاحظة أخرى عن الفجر")
+        assertEquals(null, TimetableValidator.fajrSunriseFlagAfterEdit(listOf(otherFlag), "08:00"))
+        assertEquals(null, TimetableValidator.fajrSunriseFlagAfterEdit(emptyList(), "08:00"))
+        assertEquals(null, TimetableValidator.extractSunriseFromFajrFlagReason("لا شروق هنا"))
     }
 
     @Test fun unknownFlagFieldsAreNeverMandatoryNorAdvisory() {
