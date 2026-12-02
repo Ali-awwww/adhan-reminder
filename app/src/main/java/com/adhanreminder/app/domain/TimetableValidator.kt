@@ -27,6 +27,37 @@ object TimetableValidator {
         flag.field in PRAYER_FIELDS || flag.field == "day"
 
     /**
+     * نص علم الفجر/الشروق — الصيغة الوحيدة التي يُكتب بها هذا العلم
+     * (انظر `validateFajrSunrise`)، وفيها وقت الشروق نفسه. شاشة المراجعة
+     * تستخرج الشروق من النص لإعادة الفحص عند تعديل خلية الفجر (متابعة د)،
+     * لأن الشروق لا يُخزَّن في `PrayerDay` أبداً (تحقق فقط).
+     */
+    fun fajrSunriseFlagReason(fajr: String?, sunrise: String): String =
+        "وقت الفجر ($fajr) ليس قبل الشروق ($sunrise) — راجع أعمدة الجدول"
+
+    /** يستخرج وقت الشروق (HH:MM) من نص علم الفجر/الشروق، أو null إن لم يكن فيه. */
+    fun extractSunriseFromFajrFlagReason(reason: String): String? =
+        Regex("""الشروق \((\d{1,2}:\d{2})\)""").find(reason)?.groupValues?.getOrNull(1)
+
+    /**
+     * إعادة فحص علم الفجر/الشروق عند تعديل خلية الفجر (متابعة د).
+     *
+     * المشكلة: التعديل كان يمسح كل أعلام الحقل المعدَّل دون إعادة فحص،
+     * فإعادة إدخال نفس وقت الفجر الخاطئ كانت تمسح العلم الإلزامي.
+     * الحل: الشروق محفوظ في نص العلم نفسه، فيُعاد الفحص عليه:
+     * - الفجر الجديد قبل الشروق → null (يُمسح العلم — التصحيح صحيح).
+     * - ما زال مساوياً للشروق أو بعده → العلم نفسه بنص محدَّث بالوقت
+     *   الجديد (يبقى إلزامياً — لا يُمسح بإعادة إدخال الخطأ).
+     * - لا علم شروق أصلاً (علم فجر آخر، أو نص بلا شروق) → null.
+     */
+    fun fajrSunriseFlagAfterEdit(flags: List<ReviewFlag>, newFajr: String): ReviewFlag? {
+        val flag = flags.firstOrNull { it.field == "fajr" } ?: return null
+        val sunrise = extractSunriseFromFajrFlagReason(flag.reason) ?: return null
+        if (isFajrBeforeSunrise(newFajr, sunrise)) return null
+        return flag.copy(reason = fajrSunriseFlagReason(newFajr, sunrise))
+    }
+
+    /**
      * الفجر قبل الشروق؟ true أيضاً عند غياب إحدى القيمتين أو تعذّر قراءتها —
      * لا يمكن إثبات الخطأ بلا بيانات، فلا يُعلَّم اليوم. false فقط عندما تُقرأ
      * القيمتان معاً والفجر مساوٍ للشروق أو بعده (خلط أعمدة محتمل).
@@ -103,7 +134,7 @@ object TimetableValidator {
     private fun validateFajrSunrise(date: String, fajr: String?, sunrise: RawTime, flags: MutableList<ReviewFlag>) {
         val sunriseParsed = ExtractionParser.parseTime(sunrise.time, sunrise.period).getOrNull() ?: return
         if (!isFajrBeforeSunrise(fajr, sunriseParsed)) {
-            flags.add(ReviewFlag(date, "fajr", "وقت الفجر ($fajr) ليس قبل الشروق ($sunriseParsed) — راجع أعمدة الجدول"))
+            flags.add(ReviewFlag(date, "fajr", fajrSunriseFlagReason(fajr, sunriseParsed)))
         }
     }
 
