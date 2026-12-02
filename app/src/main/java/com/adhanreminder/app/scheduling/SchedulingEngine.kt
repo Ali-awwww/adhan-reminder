@@ -306,6 +306,14 @@ class SchedulingEngine(
             }
         }
 
+        /**
+         * مفتاح تخزين `countSkippedDays` (متابعة ج): الرئيسية تعيد حسابه
+         * كل ثانية عبر مؤقّت `now`، مع أنه لا يتغير إلا بمرور الدقائق
+         * (منبه يصبح في الماضي) أو بتغيّر الجدول. الدقيقة الواحدة هنا هي
+         * وحدة التخزين — تستعملها الرئيسية مفتاحاً لـ `remember`.
+         */
+        fun skippedDaysCacheMinute(nowMillis: Long): Long = nowMillis / 60_000L
+
         fun canScheduleExactAlarms(context: Context): Boolean {
             val manager = context.getSystemService(AlarmManager::class.java) ?: return false
             return manager.canScheduleExactAlarms()
