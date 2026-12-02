@@ -2,6 +2,7 @@ package com.adhanreminder.app.ui.screens
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
@@ -35,7 +36,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,28 +46,74 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.adhanreminder.app.AdhanApplication
-import com.adhanreminder.app.BuildConfig
 import com.adhanreminder.app.R
+import com.adhanreminder.app.data.local.AlarmLogEntry
+import com.adhanreminder.app.data.local.AlarmOutcome
 import com.adhanreminder.app.device.ManufacturerMapping
+import com.adhanreminder.app.domain.AlarmLog
+import com.adhanreminder.app.domain.DeviceHealthVerdict
 import com.adhanreminder.app.scheduling.AlarmReceiver
 import com.adhanreminder.app.scheduling.NotificationChannels
+import com.adhanreminder.app.scheduling.SchedulingEngine
 import com.adhanreminder.app.ui.theme.AdhanDimensions
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
+/**
+ * شاشة «فحص الجهاز» — فحص صحة التنبيهات (البند 72، يكمل البند 65).
+ *
+ * - حكم واحد في الأعلى: «كل شيء يعمل» أو «يوجد مشكلة»، محسوب من الفحوصات
+ *   الخمسة القابلة للكشف (انظر `DeviceHealthVerdict` — «عدم الإزعاج»
+ *   والتشغيل التلقائي لا يدخلان في الحكم، عمداً وموثقاً هناك).
+ * - زر «إعادة جدولة التنبيهات»: يشغّل `rescheduleAll()` ويعرض عدد
+ *   المنبهات المجدولة بعده.
+ * - صف «عدم الإزعاج»: تشخيصي فقط — يعرض هل هو مفعّل وهل قناة الرنين
+ *   تتجاوزه، مع زر يفتح إعداداته. لا يطلب إذن تجاوز DND (البند 68 ليس
+ *   في هذه الدورة).
+ * - صف التشغيل التلقائي: النظام لا يستطيع كشفه، فلا يعرض ⚠ دائماً بعد
+ *   اليوم — «لا يمكن التحقق تلقائياً — تأكد يدوياً» مع زر يفتح الدليل.
+ * - زر «اختبار المنبه» متاح في نسخة الإصدار (البند 74): رنين تجريبي
+ *   بعد ~10 ثوانٍ، موسوم «اختبار» في شاشة الرنين.
+ * - «سجلّ المنبهات» (البند 73): قسم في هذه الشاشة نفسها — لا شاشة جديدة
+ *   ولا تنقّل جديد — لأن السجلّ جزء من الفحص: المؤذن يرى هنا إن رنّت
+ *   منبهاته فعلاً. لافتة «فاتك» لأي منبه فات خلال آخر 24 ساعة تعيش هنا
+ *   أيضاً (البند 60: لافتة صامتة، لا نافذة منبثقة عند كل فتح أبداً).
+ */
 @Composable
 fun DeviceCheckScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as AdhanApplication
+    val scope = rememberCoroutineScope()
     var refreshToken by remember { mutableIntStateOf(0) }
     val ringVersion by app.settings.ringChannelVersion.collectAsState(initial = 1)
     @Suppress("UNUSED_EXPRESSION") refreshToken
     val notifications = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled() &&
         (Build.VERSION.SDK_INT < 33 || androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-    val exactAlarms = com.adhanreminder.app.scheduling.SchedulingEngine.canScheduleExactAlarms(context)
+    val exactAlarms = SchedulingEngine.canScheduleExactAlarms(context)
     val battery = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
-    val fullScreen = Build.VERSION.SDK_INT < 34 || context.getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()
-    val ringChannel = context.getSystemService(android.app.NotificationManager::class.java).getNotificationChannel("adhan_ring_v$ringVersion")
+    val notificationManager = context.getSystemService(NotificationManager::class.java)
+    val fullScreen = Build.VERSION.SDK_INT < 34 || notificationManager.canUseFullScreenIntent()
+    val ringChannel = notificationManager.getNotificationChannel("adhan_ring_v$ringVersion")
+    val ringChannelOk = ringChannel != null && ringChannel.importance >= NotificationManager.IMPORTANCE_DEFAULT
     val lastTest by app.settings.lastTestFiredMillis.collectAsState(initial = null)
     val testPending = lastTest != null && lastTest!! > System.currentTimeMillis() - 10 * 60 * 1000L
+    val dndOn = Build.VERSION.SDK_INT >= 23 &&
+        notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+    val ringBypassesDnd = ringChannel?.canBypassDnd() == true
+    val logEntries by app.repository.observeAlarmLog().collectAsState(initial = emptyList())
+    val missedBanner = AlarmLog.latestMissed(logEntries, System.currentTimeMillis())
+    var rescheduling by remember { mutableStateOf(false) }
+    var rescheduleCount by remember { mutableStateOf<Int?>(null) }
+    val verdict = DeviceHealthVerdict.resolve(
+        notificationsOk = notifications,
+        exactAlarmsOk = exactAlarms,
+        ringChannelOk = ringChannelOk,
+        batteryOk = battery,
+        fullScreenOk = fullScreen,
+    )
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     Column(
@@ -97,43 +146,141 @@ fun DeviceCheckScreen(onBack: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
+        // الحكم الواحد: كل شيء يعمل / يوجد مشكلة.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(AdhanDimensions.cardRadius),
+            border = BorderStroke(AdhanDimensions.border, MaterialTheme.colorScheme.outline),
+            colors = CardDefaults.cardColors(
+                containerColor = if (verdict == DeviceHealthVerdict.Verdict.ALL_OK) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.errorContainer
+                },
+            ),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    if (verdict == DeviceHealthVerdict.Verdict.ALL_OK) "✓  كل شيء يعمل" else "⚠  يوجد مشكلة",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = if (verdict == DeviceHealthVerdict.Verdict.ALL_OK) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
+                )
+                Text(
+                    if (verdict == DeviceHealthVerdict.Verdict.ALL_OK) {
+                        "المنبهات مهيأة للرنين في وقتها."
+                    } else {
+                        "أصلح الصفوف المعلَّمة بالأسفل، ثم أعد الجدولة."
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (verdict == DeviceHealthVerdict.Verdict.ALL_OK) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
+                )
+            }
+        }
+
+        // إعادة جدولة التنبيهات — يعرض عدد المنبهات المجدولة بعده.
+        Button(
+            onClick = {
+                if (!rescheduling) {
+                    rescheduling = true
+                    scope.launch {
+                        val count = runCatching {
+                            SchedulingEngine(context, app.repository, app.settings).rescheduleAll()
+                        }.getOrElse { -1 }
+                        rescheduleCount = count
+                        rescheduling = false
+                    }
+                }
+            },
+            enabled = !rescheduling,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+            shape = RoundedCornerShape(AdhanDimensions.fieldRadius),
+        ) {
+            Text(
+                if (rescheduling) "جارٍ إعادة الجدولة…" else "إعادة جدولة التنبيهات",
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        if (rescheduleCount != null) {
+            Text(
+                when (val count = rescheduleCount) {
+                    -1 -> "تعذّرت إعادة الجدولة — حاول مجدداً"
+                    0 -> "لا توجد منبهات قادمة للجدولة — تحقق من الجدول"
+                    else -> "تمت إعادة جدولة $count منبهاً"
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+
         OutlinedButton(
             onClick = { refreshToken++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
             shape = RoundedCornerShape(AdhanDimensions.fieldRadius),
         ) { Text("إعادة الفحص", style = MaterialTheme.typography.labelLarge) }
 
-        CheckRow("الإشعارات", notifications, if (!notifications) "السماح" else null) {
+        CheckRow("الإشعارات", CheckStatus.from(notifications), if (!notifications) "السماح" else null) {
             if (Build.VERSION.SDK_INT >= 33) {
                 permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
                 context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
             }
         }
-        CheckRow("دقة المنبهات (المنبه الدقيق)", exactAlarms, if (!exactAlarms) "السماح بالمنبه الدقيق" else null) {
+        CheckRow("دقة المنبهات (المنبه الدقيق)", CheckStatus.from(exactAlarms), if (!exactAlarms) "السماح بالمنبه الدقيق" else null) {
             context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
         }
-        CheckRow("قناة منبهات الأذان", ringChannel != null && ringChannel.importance >= android.app.NotificationManager.IMPORTANCE_DEFAULT, "إعدادات القناة") {
+        CheckRow("قناة منبهات الأذان", CheckStatus.from(ringChannelOk), "إعدادات القناة") {
             context.startActivity(
                 Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                     .putExtra(Settings.EXTRA_CHANNEL_ID, ringChannel?.id ?: NotificationChannels.ensureRing(context, ringVersion)),
             )
         }
-        CheckRow("توفير البطارية", battery, if (!battery) "استثناء التطبيق" else null) {
+        CheckRow("توفير البطارية", CheckStatus.from(battery), if (!battery) "استثناء التطبيق" else null) {
             runCatching {
                 context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")))
             }.getOrElse {
                 context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
         }
-        CheckRow("المنبهات بملء الشاشة", fullScreen, if (!fullScreen) "فتح الإعداد" else null) {
+        CheckRow("المنبهات بملء الشاشة", CheckStatus.from(fullScreen), if (!fullScreen) "فتح الإعداد" else null) {
             if (Build.VERSION.SDK_INT >= 34) {
                 context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
             }
         }
+        // عدم الإزعاج — صف تشخيصي فقط، لا يدخل في الحكم (انظر DeviceHealthVerdict).
+        val dndStatus = when {
+            !dndOn -> CheckStatus.OK
+            ringBypassesDnd -> CheckStatus.OK
+            else -> CheckStatus.PROBLEM
+        }
+        CheckRow(
+            "عدم الإزعاج",
+            dndStatus,
+            if (dndOn) "إعدادات عدم الإزعاج" else null,
+            subtitle = when {
+                !dndOn -> "متوقف — الرنين يعمل"
+                ringBypassesDnd -> "مفعّل، لكن قناة الرنين تتجاوزه"
+                else -> "مفعّل — قد يُكتم الرنين (القناة لا تتجاوز عدم الإزعاج)"
+            },
+        ) {
+            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        }
         val guide = ManufacturerMapping.guideFor(Build.MANUFACTURER)
-        CheckRow("التشغيل التلقائي (${guide.titleAr})", false, "فتح الدليل") {
+        // التشغيل التلقائي: لا يمكن للنظام كشفه أبداً — حالة «يدوي» لا ⚠ دائم.
+        CheckRow(
+            "التشغيل التلقائي (${guide.titleAr})",
+            CheckStatus.MANUAL,
+            "فتح الدليل",
+            subtitle = "لا يمكن التحقق تلقائياً — تأكد يدوياً",
+        ) {
             context.startActivity(Intent(context, ManufacturerGuideActivity::class.java))
         }
         Text(
@@ -141,13 +288,57 @@ fun DeviceCheckScreen(onBack: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (BuildConfig.DEBUG) {
-            CheckRow("اختبار المنبه", testPending, if (!testPending) "اختبار بعد دقيقتين" else null) {
-                scheduleTest(context)
-            }
+        // اختبار المنبه — متاح في نسخة الإصدار أيضاً (البند 74): رنين تجريبي
+        // بعد ~10 ثوانٍ، موسوم «اختبار» في شاشة الرنين.
+        CheckRow("اختبار المنبه", CheckStatus.from(testPending), if (!testPending) "اختبار بعد 10 ثوانٍ" else null) {
+            scheduleTest(context)
         }
         if (lastTest != null && !testPending) {
             Text("لم يرنّ بعد، راجع خطوة التشغيل التلقائي.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+
+        // لافتة «فاتك» الصامتة (البند 60): بيتها هنا، لا نافذة منبثقة أبداً.
+        if (missedBanner != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(AdhanDimensions.cardRadius),
+                border = BorderStroke(AdhanDimensions.border, MaterialTheme.colorScheme.outline),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "فاتك تذكير صلاة ${AlarmReceiver.prayerName(missedBanner.prayerKey.name)}",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Text(
+                        "كان الأذان ${formatTriggerTime(missedBanner)} يوم ${missedBanner.gregorianDate}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        }
+
+        // سجلّ المنبهات (البند 73).
+        Text("سجلّ المنبهات", style = MaterialTheme.typography.titleMedium)
+        if (logEntries.isEmpty()) {
+            Text(
+                "لا توجد منبهات مسجلة بعد — يظهر هنا كل منبه بعد رنينه.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            logEntries.take(AlarmLog.MAX_SHOWN_ENTRIES).forEach { entry ->
+                AlarmLogRow(entry)
+            }
+            if (logEntries.size > AlarmLog.MAX_SHOWN_ENTRIES) {
+                Text(
+                    "يُحفظ السجل 30 يوماً — تُعرض أحدث ${AlarmLog.MAX_SHOWN_ENTRIES} منبهات.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Text(
             "اترك التطبيق مفتوحاً أو مقفلاً في التطبيقات الأخيرة حتى لا يوقفه النظام.",
@@ -163,8 +354,16 @@ fun DeviceCheckScreen(onBack: () -> Unit) {
     }
 }
 
+private enum class CheckStatus {
+    OK, PROBLEM, MANUAL;
+
+    companion object {
+        fun from(ok: Boolean): CheckStatus = if (ok) OK else PROBLEM
+    }
+}
+
 @Composable
-private fun CheckRow(title: String, ok: Boolean, action: String?, onAction: () -> Unit) {
+private fun CheckRow(title: String, status: CheckStatus, action: String?, subtitle: String? = null, onAction: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(AdhanDimensions.cardRadius),
@@ -173,10 +372,21 @@ private fun CheckRow(title: String, ok: Boolean, action: String?, onAction: () -
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "${if (ok) "✓" else "⚠"}  $title",
+                "${when (status) { CheckStatus.OK -> "✓"; CheckStatus.PROBLEM -> "⚠"; CheckStatus.MANUAL -> "؟" }}  $title",
                 style = MaterialTheme.typography.bodyLarge,
-                color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                color = when (status) {
+                    CheckStatus.OK -> MaterialTheme.colorScheme.primary
+                    CheckStatus.PROBLEM -> MaterialTheme.colorScheme.onSurface
+                    CheckStatus.MANUAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (action != null) {
                 Button(
                     onClick = onAction,
@@ -188,9 +398,41 @@ private fun CheckRow(title: String, ok: Boolean, action: String?, onAction: () -
     }
 }
 
+@Composable
+private fun AlarmLogRow(entry: AlarmLogEntry) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(AdhanDimensions.cardRadius),
+        border = BorderStroke(AdhanDimensions.border, MaterialTheme.colorScheme.outline),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "${AlarmReceiver.prayerName(entry.prayerKey.name)} — ${formatTriggerTime(entry)} · ${entry.gregorianDate}",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                AlarmLog.outcomeLabelAr(entry.outcome),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (entry.outcome == AlarmOutcome.MISSED) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+    }
+}
+
+private fun formatTriggerTime(entry: AlarmLogEntry): String =
+    Instant.ofEpochMilli(entry.triggerAtMillis)
+        .atZone(ZoneId.systemDefault())
+        .toLocalTime()
+        .format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
+
 private fun scheduleTest(context: android.content.Context) {
-    val operation = PendingIntent.getBroadcast(context, 899999, Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_TEST), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    val show = PendingIntent.getActivity(context, 899999, Intent(context, com.adhanreminder.app.MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val operation = PendingIntent.getBroadcast(context, AlarmReceiver.TEST_NOTIFICATION_ID, Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_TEST), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val show = PendingIntent.getActivity(context, AlarmReceiver.TEST_NOTIFICATION_ID, Intent(context, com.adhanreminder.app.MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val alarmManager = context.getSystemService(AlarmManager::class.java)
-    com.adhanreminder.app.scheduling.SchedulingEngine.scheduleExactOrFallback(alarmManager, System.currentTimeMillis() + 120_000, show, operation)
+    SchedulingEngine.scheduleExactOrFallback(alarmManager, System.currentTimeMillis() + 10_000, show, operation)
 }
