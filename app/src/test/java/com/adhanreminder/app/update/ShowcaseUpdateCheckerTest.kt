@@ -52,4 +52,56 @@ class ShowcaseUpdateCheckerTest {
         // قديم فشل هذا الاختبار قبل أن تصل بطاقة تحديث كاذبة إلى المؤذن.
         assertEquals(BuildConfig.VERSION_NAME, ShowcaseUpdateChecker.CURRENT_VERSION)
     }
+
+    @Test
+    fun `manual check distinguishes network failure from up to date`() {
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailed,
+            ShowcaseUpdateChecker.resolveManualCheckResult(null),
+        )
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailed,
+            ShowcaseUpdateChecker.resolveManualCheckResult("not json"),
+        )
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailed,
+            ShowcaseUpdateChecker.resolveManualCheckResult("{}"),
+        )
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.UpToDate,
+            ShowcaseUpdateChecker.resolveManualCheckResult("""{"apps":[]}"""),
+        )
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.UpToDate,
+            ShowcaseUpdateChecker.resolveManualCheckResult(latestJson(BuildConfig.VERSION_NAME)),
+        )
+    }
+
+    @Test
+    fun `manual check reports newer version as available`() {
+        val result = ShowcaseUpdateChecker.resolveManualCheckResult(latestJson("v" + newerVersion()))
+        assertTrue(result is ShowcaseUpdateChecker.ManualUpdateCheckResult.Available)
+        assertEquals(
+            newerVersion(),
+            (result as ShowcaseUpdateChecker.ManualUpdateCheckResult.Available).update.version,
+        )
+    }
+
+    @Test
+    fun `manual check ignores other repos`() {
+        val json = """{"apps":[{"repo":"other-app","tag":"v9.9.9","apkUrl":"https://example.com/app.apk","body":""}]}"""
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.UpToDate,
+            ShowcaseUpdateChecker.resolveManualCheckResult(json),
+        )
+    }
+
+    private fun newerVersion(): String {
+        val parts = BuildConfig.VERSION_NAME.split(".").map { it.toIntOrNull() ?: 0 }.toMutableList()
+        parts[parts.lastIndex] = parts.last() + 1
+        return parts.joinToString(".")
+    }
+
+    private fun latestJson(tag: String): String =
+        """{"apps":[{"repo":"adhan-reminder","tag":"$tag","apkUrl":"https://example.com/app.apk","body":"notes"}]}"""
 }
