@@ -78,6 +78,9 @@ private fun AdhanReminderApp(app: AdhanApplication) {
 
     LaunchedEffect(Unit) {
         BuiltInTimetable.seedIfEmpty(app.repository)
+        // على التثبيتات القائمة: استبدال جدول مدمج منتهٍ بالجدول الحالي، حتى لا
+        // تصمت المنبهات بعد التحديث إن لم يضغط المؤذن «استعادة الجدول المدمج».
+        BuiltInTimetable.seedIfExpired(context, app.repository, app.settings)
         SchedulingEngine(context, app.repository, app.settings).rescheduleAll()
     }
 

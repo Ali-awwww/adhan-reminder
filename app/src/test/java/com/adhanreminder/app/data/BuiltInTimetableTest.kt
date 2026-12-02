@@ -9,39 +9,39 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
 class BuiltInTimetableTest {
-    @Test fun safirahTimetableHas29ConsecutiveDaysWithExactBoundaryAndMidMonthTimes() {
+    @Test fun safirahTimetableHas30ConsecutiveDaysWithExactBoundaryAndMidMonthTimes() {
         val days = BuiltInTimetable.days
-        assertEquals(29, days.size)
-        assertEquals("جدول السفيرة — جمادى الآخرة 1448", BuiltInTimetable.LABEL)
+        assertEquals(30, days.size)
+        assertEquals("جدول السفيرة — رجب 1448 (محسوب فلكياً)", BuiltInTimetable.LABEL)
 
         val first = days.first()
-        assertEquals("2026-11-11", first.gregorianDate)
+        assertEquals("2026-12-10", first.gregorianDate)
         assertEquals(1, first.hijriDay)
-        assertEquals("05:35", first.fajr)
-        assertEquals("07:03", first.sunrise)
-        assertEquals("12:16", first.dhuhr)
-        assertEquals("15:05", first.asr)
-        assertEquals("17:27", first.maghrib)
-        assertEquals("18:49", first.isha)
+        assertEquals("06:00", first.fajr)
+        assertEquals("07:32", first.sunrise)
+        assertEquals("12:24", first.dhuhr)
+        assertEquals("14:59", first.asr)
+        assertEquals("17:18", first.maghrib)
+        assertEquals("18:44", first.isha)
 
-        val mid = days.first { it.gregorianDate == "2026-11-25" }
-        assertEquals(15, mid.hijriDay)
-        assertEquals("05:47", mid.fajr)
-        assertEquals("07:17", mid.sunrise)
-        assertEquals("12:19", mid.dhuhr)
-        assertEquals("14:59", mid.asr)
-        assertEquals("17:20", mid.maghrib)
-        assertEquals("18:43", mid.isha)
+        val mid = days.first { it.gregorianDate == "2026-12-25" }
+        assertEquals(16, mid.hijriDay)
+        assertEquals("06:08", mid.fajr)
+        assertEquals("07:40", mid.sunrise)
+        assertEquals("12:31", mid.dhuhr)
+        assertEquals("15:04", mid.asr)
+        assertEquals("17:23", mid.maghrib)
+        assertEquals("18:49", mid.isha)
 
         val last = days.last()
-        assertEquals("2026-12-09", last.gregorianDate)
-        assertEquals(29, last.hijriDay)
-        assertEquals("05:58", last.fajr)
-        assertEquals("07:30", last.sunrise)
-        assertEquals("12:24", last.dhuhr)
-        assertEquals("14:58", last.asr)
-        assertEquals("17:18", last.maghrib)
-        assertEquals("18:43", last.isha)
+        assertEquals("2027-01-08", last.gregorianDate)
+        assertEquals(30, last.hijriDay)
+        assertEquals("06:11", last.fajr)
+        assertEquals("07:43", last.sunrise)
+        assertEquals("12:37", last.dhuhr)
+        assertEquals("15:14", last.asr)
+        assertEquals("17:33", last.maghrib)
+        assertEquals("18:59", last.isha)
 
         days.forEachIndexed { index, day ->
             assertEquals(index + 1, day.hijriDay)
@@ -61,13 +61,13 @@ class BuiltInTimetableTest {
 
     @Test fun toPrayerDaysMapsOnlyFivePrayersWithoutSunrise() {
         val entities = BuiltInTimetable.toPrayerDays(scheduleId = 7L)
-        assertEquals(29, entities.size)
-        val nov25 = entities.first { it.gregorianDate == "2026-11-25" }
-        assertEquals(7L, nov25.scheduleId)
-        assertEquals("05:47", nov25.fajr)
-        assertEquals("12:19", nov25.dhuhr)
-        assertEquals("14:59", nov25.asr)
-        assertEquals("17:20", nov25.maghrib)
-        assertEquals("18:43", nov25.isha)
+        assertEquals(30, entities.size)
+        val dec25 = entities.first { it.gregorianDate == "2026-12-25" }
+        assertEquals(7L, dec25.scheduleId)
+        assertEquals("06:08", dec25.fajr)
+        assertEquals("12:31", dec25.dhuhr)
+        assertEquals("15:04", dec25.asr)
+        assertEquals("17:23", dec25.maghrib)
+        assertEquals("18:49", dec25.isha)
     }
 }
