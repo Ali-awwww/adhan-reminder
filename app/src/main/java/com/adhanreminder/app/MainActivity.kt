@@ -154,7 +154,7 @@ private fun AdhanReminderApp(app: AdhanApplication) {
             title = { Text("مسح البيانات", style = MaterialTheme.typography.titleMedium) },
             text = {
                 Text(
-                    "سيُحذف الجدول والمنبهات والصور المحفوظة.",
+"سيُحذف الجدول والمنبهات وسجلّ المنبهات والصور المحفوظة.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
             },
