@@ -70,4 +70,11 @@ class BuiltInTimetableTest {
         assertEquals("17:23", dec25.maghrib)
         assertEquals("18:49", dec25.isha)
     }
+
+    @Test fun monthNameAndYearConstantsMatchLabel() {
+        // Drift guard for N1: the flow test reads the month/year from these
+        // constants, so they must stay in sync with the table label.
+        assertTrue(BuiltInTimetable.LABEL.contains(BuiltInTimetable.MONTH_NAME))
+        assertTrue(BuiltInTimetable.LABEL.contains(BuiltInTimetable.HIJRI_YEAR.toString()))
+    }
 }
