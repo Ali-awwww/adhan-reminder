@@ -321,7 +321,6 @@ fun ReviewScreen(scheduleId: Long, onBack: () -> Unit, onApproved: () -> Unit) {
         }
     }
 }
-
 @Composable
 private fun StartDateDialog(
     initialDate: String,
@@ -613,6 +612,11 @@ fun TimeEditDialog(target: EditTarget, onDismiss: () -> Unit, onSave: (PrayerDay
                         .toMutableList()
                     if (!orderValid && nextFlags.none { it.field == "day" }) {
                         nextFlags.add(ReviewFlag(updatedDay.gregorianDate, "day", "ترتيب أوقات الصلاة داخل اليوم غير منطقي"))
+                    }
+                    // متابعة (د): تعديل الفجر يعيد فحص الفجر قبل الشروق
+                    // (الشروق مستخرج من نص العلم نفسه) بدل مسح العلم دون فحص.
+                    if (target.field == "fajr") {
+                        TimetableValidator.fajrSunriseFlagAfterEdit(flagsOf(target.day), value)?.let { nextFlags.add(it) }
                     }
                     onSave(updatedDay.copy(reviewFlagsJson = flagsJson(nextFlags)))
                 },
