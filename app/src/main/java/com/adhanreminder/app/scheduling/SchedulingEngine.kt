@@ -177,7 +177,7 @@ class SchedulingEngine(
         val count = scheduleDays(scheduleId, entities)
         RescanReminder.schedule(context, repository, settings, scheduleId, entities)
         if (BuildConfig.DEBUG) android.util.Log.d(TAG, "calculated fallback count=$count from=$start")
-        count
+        return count
     }
 
     private suspend fun cancelStoredAlarms() {
