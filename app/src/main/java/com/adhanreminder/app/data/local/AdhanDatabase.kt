@@ -9,8 +9,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [MonthSchedule::class, PrayerDay::class, ScheduledAlarm::class],
-    version = 1,
+    entities = [MonthSchedule::class, PrayerDay::class, ScheduledAlarm::class, AlarmLogEntry::class],
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(RoomConverters::class)
@@ -18,6 +18,7 @@ abstract class AdhanDatabase : RoomDatabase() {
     abstract fun monthScheduleDao(): MonthScheduleDao
     abstract fun prayerDayDao(): PrayerDayDao
     abstract fun scheduledAlarmDao(): ScheduledAlarmDao
+    abstract fun alarmLogDao(): AlarmLogDao
 
     companion object {
         @Volatile private var INSTANCE: AdhanDatabase? = null
@@ -39,13 +40,30 @@ abstract class AdhanDatabase : RoomDatabase() {
 }
 
 object DatabaseMigrations {
-    // Placeholder for future schema migrations. Version 1 has no migration to register yet.
-    fun all(): Array<Migration> = emptyArray()
+    // الإصدار 2 يضيف جدول «سجلّ المنبهات» فقط — لا مساس بالجداول القائمة،
+    // ولا حذف مدمّر في الإصدار (الحذف المدمّر مقصور على DEBUG في الأعلى).
+    fun all(): Array<Migration> = arrayOf(MIGRATION_1_2)
 
-    @Suppress("unused")
     val MIGRATION_1_2 = object : Migration(1, 2) {
         override fun migrate(database: SupportSQLiteDatabase) {
-            // Intentionally empty placeholder; implement when database version becomes 2.
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS `alarm_log` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`prayerKey` TEXT NOT NULL, " +
+                    "`gregorianDate` TEXT NOT NULL, " +
+                    "`triggerAtMillis` INTEGER NOT NULL, " +
+                    "`requestCode` INTEGER NOT NULL, " +
+                    "`outcome` TEXT NOT NULL, " +
+                    "`recordedAtMillis` INTEGER NOT NULL)",
+            )
+            database.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_alarm_log_requestCode_triggerAtMillis` " +
+                    "ON `alarm_log` (`requestCode`, `triggerAtMillis`)",
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_alarm_log_triggerAtMillis` " +
+                    "ON `alarm_log` (`triggerAtMillis`)",
+            )
         }
     }
 }
