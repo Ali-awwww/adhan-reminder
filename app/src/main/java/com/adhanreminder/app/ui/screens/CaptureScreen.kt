@@ -98,6 +98,16 @@ fun CaptureScreen(
         vm.refreshClock()
     }
 
+    // متابعة (و): إن انتهى الجدول المعتمَد والشاشة مفتوحة (منتصف الليل
+    // مثلاً) يجب أن يتحدث إعفاء القراءة من الحصة دون إعادة فتح الشاشة.
+    // تذكير كل دقيقة رخيص (قراءة جدول واحدة) ويكفي لأن الانتهاء حدّ يومي.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            vm.refreshQuotaExempt()
+        }
+    }
+
     LaunchedEffect(stage) {
         if (stage is AnalysisStage.Success) {
             delay(450L)
@@ -153,11 +163,13 @@ fun CaptureScreen(
                     )
                 }
                 if (uiState.showBlockReason) {
-                    Text(
-                        quotaStatus.blockReasonAr!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    quotaStatus.blockReasonAr?.let { reason ->
+                        Text(
+                            reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             }
         }
@@ -536,11 +548,7 @@ private fun RowButtons(
     cooldownSeconds: Int,
     elapsedSeconds: Int,
 ) {
-    val sendLabel = when {
-        busy -> "جارٍ التحليل… (${elapsedSeconds}ث)"
-        cooldownSeconds > 0 -> "انتظر ${cooldownSeconds}ث"
-        else -> "إرسال للقراءة"
-    }
+    val sendLabel = captureSendLabel(busy, canSend, cooldownSeconds, elapsedSeconds)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (busy) {
             OutlinedButton(
