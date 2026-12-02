@@ -53,6 +53,7 @@ import com.adhanreminder.app.data.ScheduleBackupManager
 import com.adhanreminder.app.data.local.MonthSchedule
 import com.adhanreminder.app.data.local.PrayerDay
 import com.adhanreminder.app.data.local.ScheduleStatus
+import com.adhanreminder.app.scheduling.NotificationChannels
 import com.adhanreminder.app.scheduling.SchedulingEngine
 import com.adhanreminder.app.ui.components.UpdateSection
 import com.adhanreminder.app.ui.theme.AdhanDimensions
@@ -74,6 +75,8 @@ fun SettingsScreen(
     val dark by settings.darkTheme.collectAsState(initial = false)
     val sound by settings.alarmSoundUri.collectAsState(initial = null)
     val demoMode by settings.demoMode.collectAsState(initial = false)
+    val notificationsOk = NotificationChannels.canPost(context)
+    val fullScreenOk = NotificationChannels.canUseFullScreenIntent(context)
     var backupMessage by remember { mutableStateOf<String?>(null) }
     var rescheduleMessage by remember { mutableStateOf<String?>(null) }
     var appsLinkMessage by remember { mutableStateOf<String?>(null) }
@@ -157,6 +160,18 @@ fun SettingsScreen(
                 Spacer(Modifier.width(6.dp))
                 Text("رجوع", style = MaterialTheme.typography.labelLarge)
             }
+        }
+
+        if (!notificationsOk) {
+            NotificationWarningCard(
+                message = "الإشعارات مغلقة — لن تظهر تنبيهات الأذان ولا شاشة الرنين",
+                onOpenDeviceCheck = onOpenDeviceCheck,
+            )
+        } else if (!fullScreenOk) {
+            NotificationWarningCard(
+                message = "عرض شاشة الرنين محظور — قد يرن المنبه دون ظهور الشاشة",
+                onOpenDeviceCheck = onOpenDeviceCheck,
+            )
         }
 
         SettingsCard("التنبيهات والصوت") {
@@ -327,6 +342,29 @@ fun SettingsScreen(
 }
 
 private const val OUR_APPS_URL = "https://apps-showcase.pages.dev"
+
+@Composable
+private fun NotificationWarningCard(message: String, onOpenDeviceCheck: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("settings_notification_warning"),
+        shape = RoundedCornerShape(AdhanDimensions.cardRadius),
+        border = BorderStroke(2.dp, MaterialTheme.colorScheme.error),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "⚠ $message",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Button(
+                onClick = onOpenDeviceCheck,
+                modifier = Modifier.fillMaxWidth().heightIn(min = AdhanDimensions.buttonHeight),
+                shape = RoundedCornerShape(AdhanDimensions.fieldRadius),
+            ) { Text("فحص الجهاز", style = MaterialTheme.typography.labelLarge) }
+        }
+    }
+}
 
 @Composable
 private fun SettingsCard(title: String, content: @Composable () -> Unit) {

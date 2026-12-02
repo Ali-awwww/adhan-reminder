@@ -50,6 +50,7 @@ import com.adhanreminder.app.data.local.PrayerKey
 import com.adhanreminder.app.data.local.ScheduleStatus
 import com.adhanreminder.app.data.local.ScheduledAlarm
 import com.adhanreminder.app.scheduling.NotificationChannels
+import com.adhanreminder.app.scheduling.SchedulingEngine
 import com.adhanreminder.app.ui.components.UpdateCheckHost
 import com.adhanreminder.app.ui.theme.AdhanDimensions
 import com.adhanreminder.app.ui.theme.PlexMono
@@ -81,6 +82,7 @@ fun HomeScreen(
     val draft = schedules.firstOrNull { it.status == ScheduleStatus.DRAFT }
     val notificationsOk = NotificationChannels.canPost(context)
     val exactAlarmsOk = com.adhanreminder.app.scheduling.SchedulingEngine.canScheduleExactAlarms(context)
+    val fullScreenOk = NotificationChannels.canUseFullScreenIntent(context)
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var restoreMessage by remember { mutableStateOf<String?>(null) }
@@ -118,6 +120,8 @@ fun HomeScreen(
             ProblemCard("الإشعارات مغلقة — افتح فحص الجهاز لتفعيل التنبيهات", onDeviceCheck)
         } else if (!exactAlarmsOk && approved != null) {
             ProblemCard("إذن المنبه الدقيق غير مفعّل — افتح فحص الجهاز لتفعيله", onDeviceCheck)
+        } else if (!fullScreenOk && approved != null) {
+            ProblemCard("عرض شاشة الرنين محظور — قد يرن المنبه دون ظهور الشاشة، افتح فحص الجهاز", onDeviceCheck)
         }
 
         when {
@@ -130,6 +134,7 @@ fun HomeScreen(
                 ActiveScheduleCard(
                     schedule = approved,
                     pendingAlarmsCount = alarms.count { !it.fired && it.triggerAtMillis >= now },
+                    skippedDaysCount = SchedulingEngine.countSkippedDays(days, reminderOffset),
                     days = days,
                     restoring = restoring,
                     restoreMessage = restoreMessage,
@@ -288,6 +293,7 @@ fun HomeScreen(
 private fun ActiveScheduleCard(
     schedule: MonthSchedule,
     pendingAlarmsCount: Int,
+    skippedDaysCount: Int,
     days: List<PrayerDay>,
     restoring: Boolean,
     restoreMessage: String?,
@@ -310,6 +316,14 @@ private fun ActiveScheduleCard(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            if (skippedDaysCount > 0) {
+                Text(
+                    "$skippedDaysCount أيام منتهية بلا منبهات",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("home_skipped_days_text"),
+                )
+            }
             scheduleCoverage(days)?.let {
                 Text(
                     it,

@@ -110,6 +110,15 @@ fun ScheduleScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
+                    val skippedDays = SchedulingEngine.countSkippedDays(days, offset)
+                    if (skippedDays > 0) {
+                        Text(
+                            "$skippedDays أيام منتهية بلا منبهات",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.testTag("schedule_skipped_days_text"),
+                        )
+                    }
                 }
             }
 

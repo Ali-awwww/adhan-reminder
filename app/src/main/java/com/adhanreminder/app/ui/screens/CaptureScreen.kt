@@ -144,7 +144,15 @@ fun CaptureScreen(
                     "رصيد القراءة المتبقي: اليوم ${quotaStatus.dailyRemaining}/${ScanQuotaPolicy.MAX_DAILY_SCANS} · هذا الشهر ${quotaStatus.monthlyRemaining}/${ScanQuotaPolicy.MAX_MONTHLY_SCANS}",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (!uiState.isBusy && quotaStatus.blockReasonAr != null) {
+                if (uiState.quotaExempt) {
+                    Text(
+                        "لا يوجد جدول سارٍ — هذه القراءة معفاة من الحصة",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("capture_quota_exempt_text"),
+                    )
+                }
+                if (uiState.showBlockReason) {
                     Text(
                         quotaStatus.blockReasonAr!!,
                         style = MaterialTheme.typography.bodySmall,
@@ -279,7 +287,7 @@ fun CaptureScreen(
                 if (errorStage != null) {
                     AnalysisErrorCard(
                         message = errorStage.message,
-                        canRetry = errorStage.canRetryWithSameImage && quotaStatus.canScan,
+                        canRetry = errorStage.canRetryWithSameImage && uiState.canSend,
                         cooldownSeconds = quotaStatus.cooldownRemainingSeconds,
                         onRetryAnalysis = { vm.startAnalysis() },
                         onChangeImage = { vm.resetSelection() },
@@ -293,7 +301,7 @@ fun CaptureScreen(
                     onSend = { vm.startAnalysis() },
                     onCancel = { vm.cancelAnalysis() },
                     busy = uiState.isBusy,
-                    canSend = quotaStatus.canScan,
+                    canSend = uiState.canSend,
                     cooldownSeconds = quotaStatus.cooldownRemainingSeconds,
                     elapsedSeconds = elapsedSeconds,
                 )

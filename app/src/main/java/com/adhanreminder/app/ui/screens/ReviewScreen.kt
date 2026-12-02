@@ -82,8 +82,15 @@ fun ReviewScreen(scheduleId: Long, onBack: () -> Unit, onApproved: () -> Unit) {
 
     val mandatoryFlagsCount = days.sumOf { day -> flagsOf(day).count { TimetableValidator.isMandatoryFlag(it) } }
     val advisoryFlagsCount = days.sumOf { day -> flagsOf(day).count { TimetableValidator.isAdvisoryFlag(it) } }
+    // Unknown fields (anything outside the validator's allowlist) never block
+    // Approve — they are shown as information only (Q2).
+    val unknownFlagsCount = days.sumOf { day -> flagsOf(day).count { !TimetableValidator.isKnownFlag(it) } }
     val advisoryReasons = days.flatMap { flagsOf(it) }
         .filter { TimetableValidator.isAdvisoryFlag(it) }
+        .map { it.reason }
+        .distinct()
+    val unknownReasons = days.flatMap { flagsOf(it) }
+        .filter { !TimetableValidator.isKnownFlag(it) }
         .map { it.reason }
         .distinct()
 
@@ -136,7 +143,7 @@ fun ReviewScreen(scheduleId: Long, onBack: () -> Unit, onApproved: () -> Unit) {
             }
         }
 
-        if (advisoryFlagsCount > 0) {
+        if (advisoryFlagsCount > 0 || unknownFlagsCount > 0) {
             Card(
                 modifier = Modifier.fillMaxWidth().testTag("review_advisory_card"),
                 shape = RoundedCornerShape(AdhanDimensions.cardRadius),
@@ -148,12 +155,20 @@ fun ReviewScreen(scheduleId: Long, onBack: () -> Unit, onApproved: () -> Unit) {
                     advisoryReasons.forEach { reason ->
                         Text("• $reason", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (unknownReasons.isNotEmpty()) {
+                        Text("ملاحظات أخرى لا تمنع الاعتماد:", style = MaterialTheme.typography.bodySmall)
+                        unknownReasons.forEach { reason ->
+                            Text("• $reason", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
                                 scope.launch {
                                     days.forEach { day ->
-                                        val remaining = flagsOf(day).filterNot { TimetableValidator.isAdvisoryFlag(it) }
+                                        // Dismiss advisory flags and unknown-field notes alike;
+                                        // mandatory flags are never cleared from here.
+                                        val remaining = flagsOf(day).filter { TimetableValidator.isMandatoryFlag(it) }
                                         if (remaining.size != flagsOf(day).size) {
                                             app.repository.updatePrayerDay(day.copy(reviewFlagsJson = flagsJson(remaining)))
                                         }

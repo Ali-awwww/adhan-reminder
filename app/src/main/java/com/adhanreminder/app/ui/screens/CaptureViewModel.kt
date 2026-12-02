@@ -43,6 +43,8 @@ data class CaptureUiState(
     val selectedImageUri: Uri? = null,
     val stage: AnalysisStage = AnalysisStage.Idle,
     val quotaRecord: ScanQuotaRecord = ScanQuotaRecord(),
+    /** true when no approved timetable is in force — this scan is exempt from the quota. */
+    val quotaExempt: Boolean = false,
     val nowMillis: Long = System.currentTimeMillis(),
     val diagnostics: CaptureDiagnostics = CaptureDiagnostics(),
     val probeState: ServerProbeState = ServerProbeState.Idle,
@@ -50,6 +52,14 @@ data class CaptureUiState(
     val isBusy: Boolean get() = stage.isBusy
     val isProbing: Boolean get() = probeState is ServerProbeState.Running
     val quotaStatus: ScanQuotaStatus get() = ScanQuotaPolicy.evaluate(quotaRecord, nowMillis)
+    /**
+     * Effective send gate for the Capture screen: a rescue-exempt scan may send
+     * (and retry) even with exhausted quota. Same `quotaExempt` the quota card
+     * text and the pipeline bypass use.
+     */
+    val canSend: Boolean get() = quotaExempt || quotaStatus.canScan
+    /** Block-reason line: hidden for an exempt scan — it would contradict the exempt line. */
+    val showBlockReason: Boolean get() = !isBusy && !quotaExempt && quotaStatus.blockReasonAr != null
 }
 
 class CaptureViewModel(application: Application) : AndroidViewModel(application) {
@@ -67,6 +77,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
     )
 
     private val quotaRecordState = MutableStateFlow(ScanQuotaRecord())
+    private val quotaExemptState = MutableStateFlow(false)
     private val probeStateFlow = MutableStateFlow<ServerProbeState>(ServerProbeState.Idle)
 
     private val _uiState = MutableStateFlow(CaptureUiState())
@@ -74,11 +85,12 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
-            combine(session.state, quotaRecordState, probeStateFlow) { sessionState, quota, probe ->
+            combine(session.state, quotaRecordState, probeStateFlow, quotaExemptState) { sessionState, quota, probe, exempt ->
                 CaptureUiState(
                     selectedImageUri = sessionState.selectedImage,
                     stage = sessionState.stage,
                     quotaRecord = quota,
+                    quotaExempt = exempt,
                     nowMillis = sessionState.nowMillis,
                     diagnostics = sessionState.diagnostics,
                     probeState = probe,
@@ -93,6 +105,17 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                 quotaRecordState.value = record
                 session.refreshClock()
             }
+        }
+        viewModelScope.launch {
+            // Rescue-scan exemption: no approved timetable in force (none yet, or
+            // the latest approved one has ended) means this scan is quota-exempt.
+            val approved = app.repository.getLatestApprovedSchedule()
+            val lastDay = approved?.let { schedule ->
+                app.repository.getPrayerDays(schedule.id)
+                    .mapNotNull { day -> runCatching { java.time.LocalDate.parse(day.gregorianDate) }.getOrNull() }
+                    .maxOrNull()
+            }
+            quotaExemptState.value = ScanQuotaPolicy.isRescueExempt(lastDay)
         }
     }
 
@@ -160,6 +183,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         getQuotaRecord = { app.settings.scanQuotaRecord.first() },
         recordScanAttempt = { now, today -> app.settings.recordScanAttempt(now, today) },
         extractTimetable = { jpeg, onAttempt -> app.gemini.extractTimetable(jpeg, onAttempt) },
+        isQuotaExempt = { quotaExemptState.value },
         saveValidatedSchedule = { parsed, validated ->
             val label = listOfNotNull(parsed.hijriMonthName, parsed.hijriYear?.toString())
                 .joinToString(" ")
