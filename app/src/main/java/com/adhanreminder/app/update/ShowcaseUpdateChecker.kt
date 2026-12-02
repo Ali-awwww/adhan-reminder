@@ -155,28 +155,40 @@ object ShowcaseUpdateChecker {
         return parseLatestUpdate(jsonText)
     }
 
-    /** نتيجة الفحص اليدوي: تفرّق بين «لا تحديث» وفشل الشبكة — الفشل لا يُعرض أبداً كـ «إصدارك هو الأحدث». */
+    /**
+     * نتيجة الفحص اليدوي: تفرّق بين «لا تحديث» وفشل الفحص — والفشل نفسه
+     * نوعان (متابعة ب): فشل الشبكة (لا ردّ أصلاً) وردّ غير صالح (ردّ وصل
+     * لكنه مشوّه أو بلا مصفوفة `apps`) — فلا يلوم النصُّ الاتصالَ حين
+     * يكون الردّ هو المشكلة.
+     */
     sealed interface ManualUpdateCheckResult {
         data object UpToDate : ManualUpdateCheckResult
         data class Available(val update: UpdateInfo) : ManualUpdateCheckResult
-        data object CheckFailed : ManualUpdateCheckResult
+        /** لا ردّ أصلاً: بلا إنترنت، مهلة، أو رمز HTTP غير 200. */
+        data object CheckFailedNetwork : ManualUpdateCheckResult
+        /** ردّ وصل لكنه غير صالح: JSON مشوّه أو بلا مصفوفة `apps`. */
+        data object CheckFailedBadResponse : ManualUpdateCheckResult
     }
 
     /**
      * يحوّل نص الرد (أو غيابه) إلى نتيجة فحص يدوي صادقة، دون أي شبكة:
-     * غياب الرد أو رد بلا مصفوفة apps يُعدّ فشلاً لا «محدَّثاً».
+     * غياب الرد فشل شبكة؛ ردّ بلا مصفوفة apps أو مشوّه ردّ غير صالح —
+     * وكلاهما فشل لا «محدَّثاً».
      */
     fun resolveManualCheckResult(jsonText: String?): ManualUpdateCheckResult {
-        val json = jsonText ?: return ManualUpdateCheckResult.CheckFailed
+        val json = jsonText ?: return ManualUpdateCheckResult.CheckFailedNetwork
         val hasApps = runCatching { JSONObject(json).optJSONArray("apps") }.getOrNull() != null
-        if (!hasApps) return ManualUpdateCheckResult.CheckFailed
+        if (!hasApps) return ManualUpdateCheckResult.CheckFailedBadResponse
         val update = parseLatestUpdate(json) ?: return ManualUpdateCheckResult.UpToDate
         return ManualUpdateCheckResult.Available(update)
     }
 
     /** الفحص اليدوي من الإعدادات: يعيد نتيجة صادقة تميّز فشل الشبكة عن «محدَّث». */
-    suspend fun fetchLatestUpdateResult(context: Context): ManualUpdateCheckResult =
-        resolveManualCheckResult(fetchRawLatestJson(context))
+    suspend fun fetchLatestUpdateResult(context: Context): ManualUpdateCheckResult {
+        val jsonText = fetchRawLatestJson(context)
+            ?: return ManualUpdateCheckResult.CheckFailedNetwork
+        return resolveManualCheckResult(jsonText)
+    }
 
     /** الشبكة فقط: يجلب نص /api/latest أو null عند أي فشل (بلا إنترنت، مهلة، رد غير صالح). */
     private suspend fun fetchRawLatestJson(context: Context): String? {
