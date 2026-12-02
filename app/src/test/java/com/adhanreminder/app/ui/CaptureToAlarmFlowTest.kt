@@ -40,25 +40,44 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class CaptureToAlarmFlowTest {
+
+    companion object {
+        // The month name has no programmatic source in BuiltInTimetable — it must
+        // match the current built-in table's month; update it when the table changes.
+        private const val TEST_MONTH_NAME = "رجب"
+        private const val TEST_MONTH_YEAR = 1448
+    }
 
     @get:Rule
     val composeRule = createEmptyComposeRule()
 
     private lateinit var app: AdhanApplication
 
+    // The test day derives from the current built-in table, so the expectations
+    // follow the table when it changes (v1.1.2 replaced Jumada II 1448 with
+    // Rajab 1448 and the old hardcoded date could never appear).
+    private val testDay = BuiltInTimetable.days.first()
+
+    private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
     @Before
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
-        // Pin scheduling evaluation to 2026-11-25 04:00 so Fajr (05:37) and Dhuhr (12:09)
-        // on 2026-11-25 are in the future and get scheduled in Room + AlarmManager.
-        SchedulingEngine.nowProvider = { LocalDateTime.of(2026, 11, 25, 4, 0) }
+        // Pin scheduling evaluation to midnight of the first table day, so every
+        // prayer that day is in the future for ANY table content (the old 04:00
+        // pin assumed the old table's Fajr time).
+        SchedulingEngine.nowProvider = {
+            LocalDateTime.of(LocalDate.parse(testDay.gregorianDate), LocalTime.of(0, 0))
+        }
         runBlocking {
             app.repository.deleteAllData()
             app.settings.clearUserData()
@@ -101,19 +120,20 @@ class CaptureToAlarmFlowTest {
                 .performScrollTo()
                 .performClick()
 
-            // 4. Review screen appears with extracted Safirah days (including 2026-11-25)
+            // 4. Review screen appears with extracted Safirah days (including the first table day)
             composeRule.waitUntil(timeoutMillis = 15_000) {
                 composeRule.onAllNodesWithTag("review_approve_button").fetchSemanticsNodes().isNotEmpty() &&
-                    composeRule.onAllNodesWithTag("review_cell_2026-11-25_fajr").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithTag("review_cell_${testDay.gregorianDate}_fajr").fetchSemanticsNodes().isNotEmpty()
             }
 
-            composeRule.onNodeWithTag("review_cell_2026-11-25_fajr").performScrollTo()
-            composeRule.onNodeWithTag("review_cell_2026-11-25_fajr").assertIsDisplayed()
-            composeRule.onNodeWithTag("review_cell_2026-11-25_dhuhr").performScrollTo()
-            composeRule.onNodeWithTag("review_cell_2026-11-25_dhuhr").assertIsDisplayed()
+            composeRule.onNodeWithTag("review_cell_${testDay.gregorianDate}_fajr").performScrollTo()
+            composeRule.onNodeWithTag("review_cell_${testDay.gregorianDate}_fajr").assertIsDisplayed()
+            composeRule.onNodeWithTag("review_cell_${testDay.gregorianDate}_dhuhr").performScrollTo()
+            composeRule.onNodeWithTag("review_cell_${testDay.gregorianDate}_dhuhr").assertIsDisplayed()
 
-            // 5. Edit one prayer time (2026-11-25 Isha: 18:43 -> 19:43)
-            composeRule.onNodeWithTag("review_cell_2026-11-25_isha")
+            // 5. Edit one prayer time (first table day Isha, +1 hour)
+            val editedIsha = LocalTime.parse(testDay.isha).plusHours(1)
+            composeRule.onNodeWithTag("review_cell_${testDay.gregorianDate}_isha")
                 .performScrollTo()
                 .performClick()
 
@@ -121,12 +141,12 @@ class CaptureToAlarmFlowTest {
                 composeRule.onAllNodesWithTag("time_edit_save_button").fetchSemanticsNodes().isNotEmpty()
             }
 
-            // Select hour 19 on the 24-hour Material3 TimePicker dial (keeping minute 43)
-            selectHourOnTimePicker("19")
+            // Select the edited hour on the 24-hour Material3 TimePicker dial (keeping the original minute)
+            selectHourOnTimePicker(editedIsha.hour.toString())
             composeRule.onNodeWithTag("time_edit_save_button").performClick()
 
             composeRule.waitUntil(timeoutMillis = 5_000) {
-                composeRule.onAllNodesWithText("19:43").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText(editedIsha.format(timeFormatter)).fetchSemanticsNodes().isNotEmpty()
             }
 
             // 6. Confirm approval & save
@@ -156,49 +176,55 @@ class CaptureToAlarmFlowTest {
                 assertNotNull("Expected an approved schedule in database", approved)
                 approved!!
                 assertEquals(ScheduleStatus.APPROVED, approved.status)
-                assertEquals("جمادى الآخرة 1448", approved.hijriMonthLabel)
+                assertEquals("$TEST_MONTH_NAME $TEST_MONTH_YEAR", approved.hijriMonthLabel)
 
                 val savedDays = app.repository.getPrayerDays(approved.id)
-                assertEquals(29, savedDays.size)
-                val nov25 = savedDays.first { it.gregorianDate == "2026-11-25" }
-                assertEquals("05:47", nov25.fajr)
-                assertEquals("12:19", nov25.dhuhr)
-                assertEquals("14:59", nov25.asr)
-                assertEquals("17:20", nov25.maghrib)
-                assertEquals("19:43", nov25.isha)
+                assertEquals(BuiltInTimetable.days.size, savedDays.size)
+                val day1 = savedDays.first { it.gregorianDate == testDay.gregorianDate }
+                assertEquals(testDay.fajr, day1.fajr)
+                assertEquals(testDay.dhuhr, day1.dhuhr)
+                assertEquals(testDay.asr, day1.asr)
+                assertEquals(testDay.maghrib, day1.maghrib)
+                assertEquals(editedIsha.format(timeFormatter), day1.isha)
 
                 val alarms = app.repository.getAlarms(approved.id)
-                val nov25Alarms = alarms.filter { it.gregorianDate == "2026-11-25" }
-                assertEquals("Only the 5 prayers (not Sunrise) should be scheduled", 5, nov25Alarms.size)
+                val day1Alarms = alarms.filter { it.gregorianDate == testDay.gregorianDate }
+                assertEquals("Only the 5 prayers (not Sunrise) should be scheduled", 5, day1Alarms.size)
 
                 val zone = ZoneId.systemDefault()
                 fun alarmLocalTime(key: PrayerKey): LocalTime {
-                    val row = nov25Alarms.first { it.prayerKey == key }
+                    val row = day1Alarms.first { it.prayerKey == key }
                     return Instant.ofEpochMilli(row.triggerAtMillis).atZone(zone).toLocalTime()
                 }
 
-                assertEquals(LocalTime.of(5, 37), alarmLocalTime(PrayerKey.FAJR))
-                assertEquals(LocalTime.of(12, 9), alarmLocalTime(PrayerKey.DHUHR))
-                assertEquals(LocalTime.of(14, 49), alarmLocalTime(PrayerKey.ASR))
-                assertEquals(LocalTime.of(17, 10), alarmLocalTime(PrayerKey.MAGHRIB))
-                assertEquals(LocalTime.of(19, 33), alarmLocalTime(PrayerKey.ISHA))
+                val fajrAlarm = LocalTime.parse(testDay.fajr).minusMinutes(10)
+                val dhuhrAlarm = LocalTime.parse(testDay.dhuhr).minusMinutes(10)
+                val asrAlarm = LocalTime.parse(testDay.asr).minusMinutes(10)
+                val maghribAlarm = LocalTime.parse(testDay.maghrib).minusMinutes(10)
+                val ishaAlarm = editedIsha.minusMinutes(10)
+
+                assertEquals(fajrAlarm, alarmLocalTime(PrayerKey.FAJR))
+                assertEquals(dhuhrAlarm, alarmLocalTime(PrayerKey.DHUHR))
+                assertEquals(asrAlarm, alarmLocalTime(PrayerKey.ASR))
+                assertEquals(maghribAlarm, alarmLocalTime(PrayerKey.MAGHRIB))
+                assertEquals(ishaAlarm, alarmLocalTime(PrayerKey.ISHA))
 
                 val alarmManager = app.getSystemService(AlarmManager::class.java)
                 @Suppress("DEPRECATION")
                 val scheduledTriggers = Shadows.shadowOf(alarmManager).scheduledAlarms.map { it.triggerAtTime }
-                val fajrTrigger = nov25Alarms.first { it.prayerKey == PrayerKey.FAJR }.triggerAtMillis
-                val dhuhrTrigger = nov25Alarms.first { it.prayerKey == PrayerKey.DHUHR }.triggerAtMillis
-                val ishaTrigger = nov25Alarms.first { it.prayerKey == PrayerKey.ISHA }.triggerAtMillis
+                val fajrTrigger = day1Alarms.first { it.prayerKey == PrayerKey.FAJR }.triggerAtMillis
+                val dhuhrTrigger = day1Alarms.first { it.prayerKey == PrayerKey.DHUHR }.triggerAtMillis
+                val ishaTrigger = day1Alarms.first { it.prayerKey == PrayerKey.ISHA }.triggerAtMillis
                 assertTrue(
-                    "AlarmManager should contain 2026-11-25 Fajr alarm at 05:37",
+                    "AlarmManager should contain ${testDay.gregorianDate} Fajr alarm at $fajrAlarm",
                     fajrTrigger in scheduledTriggers,
                 )
                 assertTrue(
-                    "AlarmManager should contain 2026-11-25 Dhuhr alarm at 12:09",
+                    "AlarmManager should contain ${testDay.gregorianDate} Dhuhr alarm at $dhuhrAlarm",
                     dhuhrTrigger in scheduledTriggers,
                 )
                 assertTrue(
-                    "AlarmManager should contain edited 2026-11-25 Isha alarm at 19:33",
+                    "AlarmManager should contain edited ${testDay.gregorianDate} Isha alarm at $ishaAlarm",
                     ishaTrigger in scheduledTriggers,
                 )
             }
@@ -245,8 +271,8 @@ class CaptureToAlarmFlowTest {
         }
         return JSONObject()
             .put("error", JSONObject.NULL)
-            .put("hijriMonthName", "جمادى الآخرة")
-            .put("hijriYear", 1448)
+            .put("hijriMonthName", TEST_MONTH_NAME)
+            .put("hijriYear", TEST_MONTH_YEAR)
             .put("fajrNoteMinutes", JSONObject.NULL)
             .put("days", daysArray)
             .put("flags", JSONArray())
