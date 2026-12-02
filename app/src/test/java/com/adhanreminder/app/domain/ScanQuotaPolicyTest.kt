@@ -1,5 +1,6 @@
 package com.adhanreminder.app.domain
 
+import com.adhanreminder.app.data.BuiltInTimetable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -66,5 +67,13 @@ class ScanQuotaPolicyTest {
         assertEquals(5, newMonth.dailyRemaining)
         assertEquals(15, newMonth.monthlyRemaining)
         assertTrue(newMonth.canScan)
+    }
+
+    @Test fun rescueScanExemptWhenNoApprovedTimetableOrExpired() {
+        val lastTableDay = LocalDate.parse(BuiltInTimetable.days.last().gregorianDate)
+        assertTrue(ScanQuotaPolicy.isRescueExempt(null, lastTableDay))
+        assertTrue(ScanQuotaPolicy.isRescueExempt(lastTableDay, lastTableDay.plusDays(1)))
+        assertFalse(ScanQuotaPolicy.isRescueExempt(lastTableDay, lastTableDay))
+        assertFalse(ScanQuotaPolicy.isRescueExempt(lastTableDay, lastTableDay.minusDays(1)))
     }
 }

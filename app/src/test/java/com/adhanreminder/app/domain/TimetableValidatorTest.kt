@@ -1,5 +1,6 @@
 package com.adhanreminder.app.domain
 
+import com.adhanreminder.app.data.BuiltInTimetable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,7 +48,100 @@ class TimetableValidatorTest {
         assertTrue(TimetableValidator.isAdvisoryFlag(dateFlag))
     }
 
+    @Test fun builtInTablePassesFajrBeforeSunriseCheck() {
+        val result = TimetableValidator.validate(
+            ParsedTimetable(BuiltInTimetable.MONTH_NAME, BuiltInTimetable.HIJRI_YEAR, null, tableDaysWithSunrise(), emptyList()),
+        )
+        assertTrue(result.summary.isReady)
+        assertTrue(result.days.none { day -> day.flags.any { it.field == "fajr" } })
+    }
+
+    @Test fun isFajrBeforeSunriseBoundary() {
+        val tableDay = BuiltInTimetable.days.first()
+        assertTrue(TimetableValidator.isFajrBeforeSunrise(tableDay.fajr, tableDay.sunrise))
+        assertFalse(TimetableValidator.isFajrBeforeSunrise(tableDay.sunrise, tableDay.sunrise))
+        assertFalse(TimetableValidator.isFajrBeforeSunrise("08:00", tableDay.sunrise))
+        assertTrue(TimetableValidator.isFajrBeforeSunrise(null, tableDay.sunrise))
+        assertTrue(TimetableValidator.isFajrBeforeSunrise(tableDay.fajr, null))
+        assertTrue(TimetableValidator.isFajrBeforeSunrise("xx", tableDay.sunrise))
+    }
+
+    @Test fun fajrAtOrAfterSunriseIsMandatoryFajrFlag() {
+        val tableDay = BuiltInTimetable.days.first()
+        listOf(tableDay.sunrise, "08:00").forEach { badFajr ->
+            val days = tableDaysWithSunrise().mapIndexed { index, day ->
+                if (index == 0) day.copy(fajr = RawTime(badFajr, null)) else day
+            }
+            val result = TimetableValidator.validate(
+                ParsedTimetable(BuiltInTimetable.MONTH_NAME, BuiltInTimetable.HIJRI_YEAR, null, days, emptyList()),
+            )
+            val flag = result.days.first().flags.firstOrNull { it.field == "fajr" && it.reason.contains("الشروق") }
+            assertTrue("fajr=$badFajr should be flagged", flag != null)
+            assertTrue(TimetableValidator.isMandatoryFlag(flag!!))
+        }
+    }
+
+    @Test fun missingSunriseSkipsFajrSunriseCheckSilently() {
+        val tableDay = BuiltInTimetable.days.first()
+        val days = tableDaysWithSunrise().mapIndexed { index, day ->
+            if (index == 0) day.copy(fajr = RawTime("08:00", null), sunrise = RawTime(null, null)) else day
+        }
+        val result = TimetableValidator.validate(
+            ParsedTimetable(BuiltInTimetable.MONTH_NAME, BuiltInTimetable.HIJRI_YEAR, null, days, emptyList()),
+        )
+        assertTrue(result.days.first().flags.none { it.field == "fajr" })
+    }
+
+    @Test fun unknownFlagFieldsAreNeverMandatoryNorAdvisory() {
+        val firstDate = BuiltInTimetable.days.first().gregorianDate
+        listOf("sunrise", "note", "weekday", "").forEach { field ->
+            val flag = ReviewFlag(firstDate, field, "ملاحظة تجريبية")
+            assertFalse("field=$field", TimetableValidator.isMandatoryFlag(flag))
+            assertFalse("field=$field", TimetableValidator.isAdvisoryFlag(flag))
+            assertFalse("field=$field", TimetableValidator.isKnownFlag(flag))
+        }
+        listOf("fajr", "dhuhr", "asr", "maghrib", "isha", "day").forEach { field ->
+            val flag = ReviewFlag(firstDate, field, "سبب")
+            assertTrue("field=$field", TimetableValidator.isMandatoryFlag(flag))
+            assertTrue("field=$field", TimetableValidator.isKnownFlag(flag))
+        }
+        listOf("month", "date").forEach { field ->
+            val flag = ReviewFlag(firstDate, field, "سبب")
+            assertTrue("field=$field", TimetableValidator.isAdvisoryFlag(flag))
+            assertFalse("field=$field", TimetableValidator.isMandatoryFlag(flag))
+            assertTrue("field=$field", TimetableValidator.isKnownFlag(flag))
+        }
+    }
+
+    @Test fun unknownModelFlagIsKeptAsInformationOnly() {
+        val firstDate = BuiltInTimetable.days.first().gregorianDate
+        val flags = listOf(ReviewFlag(firstDate, "sunrise", "عمود الشروق غير واضح"))
+        val result = TimetableValidator.validate(
+            ParsedTimetable(BuiltInTimetable.MONTH_NAME, BuiltInTimetable.HIJRI_YEAR, null, tableDaysWithSunrise(), flags),
+        )
+        val dayFlag = result.days.first().flags.first { it.field == "sunrise" }
+        assertFalse(TimetableValidator.isMandatoryFlag(dayFlag))
+        assertFalse(TimetableValidator.isAdvisoryFlag(dayFlag))
+        assertFalse(TimetableValidator.isKnownFlag(dayFlag))
+        // Nothing in the whole timetable blocks Approve: no mandatory, no advisory.
+        assertTrue(result.days.all { day -> day.flags.none { TimetableValidator.isMandatoryFlag(it) } })
+        assertTrue(result.days.all { day -> day.flags.none { TimetableValidator.isAdvisoryFlag(it) } })
+    }
+
+    private fun tableDaysWithSunrise(): List<RawPrayerDay> = BuiltInTimetable.days.map { tableDay ->
+        RawPrayerDay(
+            tableDay.gregorianDate,
+            tableDay.hijriDay,
+            RawTime(tableDay.fajr, null),
+            RawTime(tableDay.sunrise, null),
+            RawTime(tableDay.dhuhr, null),
+            RawTime(tableDay.asr, null),
+            RawTime(tableDay.maghrib, null),
+            RawTime(tableDay.isha, null),
+        )
+    }
+
     private fun days(count: Int): List<RawPrayerDay> = (1..count).map { dayFor(LocalDate.of(2025, 6, 1).plusDays((it - 1).toLong()).toString()) }
 
-    private fun dayFor(date: String) = RawPrayerDay(date, null, RawTime("03:26", "AM"), RawTime("12:35", "PM"), RawTime("04:25", "PM"), RawTime("07:55", "PM"), RawTime("09:36", "PM"))
+    private fun dayFor(date: String) = RawPrayerDay(date, null, RawTime("03:26", "AM"), RawTime(null, null), RawTime("12:35", "PM"), RawTime("04:25", "PM"), RawTime("07:55", "PM"), RawTime("09:36", "PM"))
 }

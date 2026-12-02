@@ -261,4 +261,50 @@ class CapturePipelineTest {
         assertEquals("gemini-3.5-flash-lite", ModelConfig.FALLBACK_MODEL_NAME)
         assertTrue(TimetableResult.Timeout().userMessage.contains("60"))
     }
+
+    @Test fun exhaustedQuotaBlocksNonExemptScanBeforeGemini() = runBlocking {
+        var recorded = false
+        val pipeline = CapturePipeline(
+            prepareImage = { ImagePreparationResult.Success(byteArrayOf(1, 2, 3)) },
+            getQuotaRecord = { exhaustedRecord() },
+            recordScanAttempt = { _, _ -> recorded = true },
+            extractTimetable = { _, _ -> error("quota must block before Gemini") },
+            saveValidatedSchedule = { _, _ -> error("should not persist") },
+            todayProvider = { LocalDate.of(2026, 11, 16) },
+        )
+
+        val result = pipeline.execute(onDiagnostics = {}, onStage = {})
+
+        assertTrue(result is AnalysisStage.Error)
+        assertFalse(recorded)
+    }
+
+    @Test fun rescueScanBypassesExhaustedQuotaWithoutRecording() = runBlocking {
+        var recorded = false
+        val pipeline = CapturePipeline(
+            prepareImage = { ImagePreparationResult.Success(ByteArray(2048) { 1 }) },
+            getQuotaRecord = { exhaustedRecord() },
+            recordScanAttempt = { _, _ -> recorded = true },
+            extractTimetable = { _, _ ->
+                TimetableResult.Success(sampleJson, ModelConfig.MODEL_NAME, AttemptMode.SCHEMA, emptyList())
+            },
+            saveValidatedSchedule = { _, validated -> PersistedDraftResult(7L, validated.days.size) },
+            nowMillisProvider = { 10_000L },
+            todayProvider = { LocalDate.of(2026, 11, 16) },
+            isQuotaExempt = { true },
+        )
+
+        val result = pipeline.execute(onDiagnostics = {}, onStage = {})
+
+        assertEquals(AnalysisStage.Success(7L, 1), result)
+        assertFalse("Rescue scans must not consume quota", recorded)
+    }
+
+    private fun exhaustedRecord() = ScanQuotaRecord(
+        dayKey = "2026-11-16",
+        dailyCount = ScanQuotaPolicy.MAX_DAILY_SCANS,
+        monthKey = "2026-11",
+        monthlyCount = ScanQuotaPolicy.MAX_MONTHLY_SCANS,
+        lastAttemptMillis = 0L,
+    )
 }

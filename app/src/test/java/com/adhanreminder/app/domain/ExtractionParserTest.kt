@@ -1,6 +1,8 @@
 package com.adhanreminder.app.domain
 
+import com.adhanreminder.app.data.BuiltInTimetable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,5 +50,23 @@ class ExtractionParserTest {
         val parsed = ExtractionParser.parse(wrapped).getOrThrow()
         assertEquals(1, parsed.days.size)
         assertEquals("2025-06-26", parsed.days.first().gregorianDate)
+    }
+
+    @Test fun parsesOptionalSunriseColumnFromFirstTableDay() {
+        val tableDay = BuiltInTimetable.days.first()
+        val json = """{"hijriMonthName":"${BuiltInTimetable.MONTH_NAME}","hijriYear":${BuiltInTimetable.HIJRI_YEAR},"fajrNoteMinutes":null,"days":[{"gregorianDate":"${tableDay.gregorianDate}","hijriDay":${tableDay.hijriDay},"fajr":{"time":"${tableDay.fajr}","period":"AM"},"sunrise":{"time":"${tableDay.sunrise}","period":"AM"},"dhuhr":{"time":"${tableDay.dhuhr}","period":"PM"},"asr":{"time":"${tableDay.asr}","period":"PM"},"maghrib":{"time":"${tableDay.maghrib}","period":"PM"},"isha":{"time":"${tableDay.isha}","period":"PM"}}],"flags":[]}"""
+        val parsed = ExtractionParser.parse(json).getOrThrow()
+        val day = parsed.days.first()
+        assertEquals(tableDay.sunrise, ExtractionParser.parseTime(day.sunrise.time, day.sunrise.period).getOrThrow())
+        assertEquals(tableDay.fajr, ExtractionParser.parseTime(day.fajr.time, day.fajr.period).getOrThrow())
+    }
+
+    @Test fun missingSunriseColumnDefaultsToNull() {
+        val tableDay = BuiltInTimetable.days.first()
+        val json = """{"hijriMonthName":"${BuiltInTimetable.MONTH_NAME}","hijriYear":${BuiltInTimetable.HIJRI_YEAR},"fajrNoteMinutes":null,"days":[{"gregorianDate":"${tableDay.gregorianDate}","hijriDay":${tableDay.hijriDay},"fajr":{"time":"${tableDay.fajr}","period":"AM"},"dhuhr":{"time":"${tableDay.dhuhr}","period":"PM"},"asr":{"time":"${tableDay.asr}","period":"PM"},"maghrib":{"time":"${tableDay.maghrib}","period":"PM"},"isha":{"time":"${tableDay.isha}","period":"PM"}}],"flags":[]}"""
+        val parsed = ExtractionParser.parse(json).getOrThrow()
+        val day = parsed.days.first()
+        assertNull(day.sunrise.time)
+        assertNull(day.sunrise.period)
     }
 }
