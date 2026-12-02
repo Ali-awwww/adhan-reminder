@@ -32,7 +32,8 @@ private sealed interface UpdateSectionState {
     data object Idle : UpdateSectionState
     data object Checking : UpdateSectionState
     data object UpToDate : UpdateSectionState
-    data object CheckFailed : UpdateSectionState
+    data object CheckFailedNetwork : UpdateSectionState
+    data object CheckFailedBadResponse : UpdateSectionState
     data class Available(val update: ShowcaseUpdateChecker.UpdateInfo) : UpdateSectionState
 }
 
@@ -75,8 +76,10 @@ fun UpdateSection(modifier: Modifier = Modifier) {
                                     UpdateSectionState.Available(result.update)
                                 ShowcaseUpdateChecker.ManualUpdateCheckResult.UpToDate ->
                                     UpdateSectionState.UpToDate
-                                ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailed ->
-                                    UpdateSectionState.CheckFailed
+                                ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedNetwork ->
+                                    UpdateSectionState.CheckFailedNetwork
+                                ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedBadResponse ->
+                                    UpdateSectionState.CheckFailedBadResponse
                             }
                         }
                     },
@@ -128,10 +131,19 @@ fun UpdateSection(modifier: Modifier = Modifier) {
                             modifier = Modifier.testTag("update_status_text")
                         )
                     }
-                    is UpdateSectionState.CheckFailed -> {
+                    is UpdateSectionState.CheckFailedNetwork -> {
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = "تعذّر التحقق من وجود تحديث — تحقق من الاتصال وحاول مجدداً",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("update_check_failed_text")
+                        )
+                    }
+                    is UpdateSectionState.CheckFailedBadResponse -> {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "تعذّر فهم ردّ الخادم — حاول مجدداً لاحقاً",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.testTag("update_check_failed_text")
