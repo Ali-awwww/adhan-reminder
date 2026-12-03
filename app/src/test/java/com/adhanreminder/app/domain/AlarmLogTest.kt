@@ -4,6 +4,7 @@ import com.adhanreminder.app.data.local.AlarmLogEntry
 import com.adhanreminder.app.data.local.AlarmOutcome
 import com.adhanreminder.app.data.local.PrayerKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,5 +69,13 @@ class AlarmLogTest {
     @Test fun pruneCutoffIsExactly30Days() {
         assertEquals(now - 30L * 24 * 60 * 60 * 1000, AlarmLog.pruneCutoff(now))
         assertTrue(AlarmLog.RETENTION_MILLIS == 30L * 24 * 60 * 60 * 1000)
+    }
+
+    @Test fun isTestEntryMatchesOnlyTheTestRequestCode() {
+        // متابعة N7: سطر الاختبار يُميَّز بمعرّف طلبه وحده.
+        val testCode = 899999
+        assertTrue(AlarmLog.isTestEntry(entry(triggerAtMillis = now, requestCode = testCode), testCode))
+        assertFalse(AlarmLog.isTestEntry(entry(triggerAtMillis = now, requestCode = 101), testCode))
+        assertFalse(AlarmLog.isTestEntry(entry(triggerAtMillis = now, requestCode = testCode), 101))
     }
 }
