@@ -126,24 +126,46 @@ object ShowcaseUpdateChecker {
             .apply()
     }
 
-    private fun parseLatestUpdate(json: String): UpdateInfo? {
-        val apps = JSONObject(json).optJSONArray("apps") ?: return null
+    /**
+     * نتيجة البحث عن إدخال adhan-reminder في ردّ /api/latest — تُفرَّق
+     * لغرض التشخيص الصادق (ملاحظة N2): «لا إدخال» و«إدخال بلا tag/apkUrl»
+     * حالتان مختلفتان، وكلتاهما ردّ غير صالح لا «محدَّث» في الفحص اليدوي.
+     */
+    private sealed interface AdhanEntryResult {
+        data class Newer(val update: UpdateInfo) : AdhanEntryResult
+        data object NotNewer : AdhanEntryResult
+        /** لا إدخال repo == "adhan-reminder" في المصفوفة إطلاقاً. */
+        data object RepoNotFound : AdhanEntryResult
+        /** الإدخال موجود لكن tag أو apkUrl فارغ. */
+        data object BlankTagOrUrl : AdhanEntryResult
+    }
+
+    private fun parseLatestUpdate(json: String): UpdateInfo? =
+        when (val result = findAdhanEntry(json)) {
+            is AdhanEntryResult.Newer -> result.update
+            else -> null
+        }
+
+    private fun findAdhanEntry(json: String): AdhanEntryResult {
+        val apps = JSONObject(json).optJSONArray("apps") ?: return AdhanEntryResult.RepoNotFound
         for (index in 0 until apps.length()) {
             val app = apps.optJSONObject(index) ?: continue
             if (app.optString("repo") != REPO_SLUG) continue
             val tag = app.optString("tag")
             val apkUrl = app.optString("apkUrl")
-            if (tag.isBlank() || apkUrl.isBlank()) return null
+            if (tag.isBlank() || apkUrl.isBlank()) return AdhanEntryResult.BlankTagOrUrl
             val version = tag.trim().removePrefix("v").removePrefix("V")
-            if (!isNewerVersion(version, CURRENT_VERSION)) return null
-            return UpdateInfo(
-                version = version,
-                tag = tag,
-                apkUrl = apkUrl,
-                body = app.optString("body")
+            if (!isNewerVersion(version, CURRENT_VERSION)) return AdhanEntryResult.NotNewer
+            return AdhanEntryResult.Newer(
+                UpdateInfo(
+                    version = version,
+                    tag = tag,
+                    apkUrl = apkUrl,
+                    body = app.optString("body")
+                )
             )
         }
-        return null
+        return AdhanEntryResult.RepoNotFound
     }
 
     /**
@@ -166,21 +188,30 @@ object ShowcaseUpdateChecker {
         data class Available(val update: UpdateInfo) : ManualUpdateCheckResult
         /** لا ردّ أصلاً: بلا إنترنت، مهلة، أو رمز HTTP غير 200. */
         data object CheckFailedNetwork : ManualUpdateCheckResult
-        /** ردّ وصل لكنه غير صالح: JSON مشوّه أو بلا مصفوفة `apps`. */
+        /**
+         * ردّ وصل لكنه غير صالح: JSON مشوّه أو بلا مصفوفة `apps`، أو بلا
+         * إدخال adhan-reminder فيها، أو إدخاله بلا tag/apkUrl.
+         */
         data object CheckFailedBadResponse : ManualUpdateCheckResult
     }
 
     /**
      * يحوّل نص الرد (أو غيابه) إلى نتيجة فحص يدوي صادقة، دون أي شبكة:
-     * غياب الرد فشل شبكة؛ ردّ بلا مصفوفة apps أو مشوّه ردّ غير صالح —
-     * وكلاهما فشل لا «محدَّثاً».
+     * غياب الرد فشل شبكة؛ ردّ بلا مصفوفة apps أو مشوّه ردّ غير صالح؛
+     * وردّ بمصفوفة apps سليمة لكن بلا إدخال adhan-reminder، أو بإدخال
+     * بلا tag/apkUrl، ردّ غير صالح أيضاً — لا «محدَّث» (ملاحظة N2) —
+     * وكلّها فشل لا «محدَّثاً».
      */
     fun resolveManualCheckResult(jsonText: String?): ManualUpdateCheckResult {
         val json = jsonText ?: return ManualUpdateCheckResult.CheckFailedNetwork
         val hasApps = runCatching { JSONObject(json).optJSONArray("apps") }.getOrNull() != null
         if (!hasApps) return ManualUpdateCheckResult.CheckFailedBadResponse
-        val update = parseLatestUpdate(json) ?: return ManualUpdateCheckResult.UpToDate
-        return ManualUpdateCheckResult.Available(update)
+        return when (val result = findAdhanEntry(json)) {
+            is AdhanEntryResult.Newer -> ManualUpdateCheckResult.Available(result.update)
+            AdhanEntryResult.NotNewer -> ManualUpdateCheckResult.UpToDate
+            AdhanEntryResult.RepoNotFound, AdhanEntryResult.BlankTagOrUrl ->
+                ManualUpdateCheckResult.CheckFailedBadResponse
+        }
     }
 
     /** الفحص اليدوي من الإعدادات: يعيد نتيجة صادقة تميّز فشل الشبكة عن «محدَّث». */
