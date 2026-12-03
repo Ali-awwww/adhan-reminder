@@ -38,8 +38,12 @@ class AlarmReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 if (intent.action == ACTION_TEST) {
-                    app.settings.setLastTestFiredMillis(System.currentTimeMillis())
                     deliverTestRing(context, app)
+                    // N4: يُسجَّل وقت الاختبار بعد تسليم الرنين لا قبله —
+                    // فشل التسليم (رمي استثناء) لا يترك أثر «اختُبر» كاذباً.
+                    // وقت الإطلاق نفسه هو وقت الاستلام هنا (لا شيء يسجّله
+                    // عند الجدولة)، فالنافذة تبدأ من الرنين فعلاً.
+                    app.settings.setLastTestFiredMillis(System.currentTimeMillis())
                     pending.finish()
                     return@launch
                 }
@@ -52,19 +56,18 @@ class AlarmReceiver : BroadcastReceiver() {
                 val stored = if (requestCode >= 0) app.repository.getAlarmByRequestCode(requestCode) else null
                 if (stored == null || stored.prayerKey != parsedPrayer || stored.gregorianDate != date) return@launch
                 app.repository.setAlarmFired(stored.id, true)
-                val day = stored?.let { app.repository.getPrayerDay(it.scheduleId, it.gregorianDate) }
-                val writtenTime = when (stored?.prayerKey) {
+                // `stored` غير null هنا حتماً (عاد السطر السابق إن كان null).
+                val day = app.repository.getPrayerDay(stored.scheduleId, stored.gregorianDate)
+                val writtenTime = when (stored.prayerKey) {
                     PrayerKey.FAJR -> day?.fajr
                     PrayerKey.DHUHR -> day?.dhuhr
                     PrayerKey.ASR -> day?.asr
                     PrayerKey.MAGHRIB -> day?.maghrib
                     PrayerKey.ISHA -> day?.isha
-                    null -> null
                 }
-                val version = app.settings.ringChannelVersion.first()
-                val sound = app.settings.alarmSoundUri.first()?.let { android.net.Uri.parse(it) }
-                val vibrate = app.settings.alarmVibrate.first()
-                val channelId = NotificationChannels.ensureRing(context, version, sound, vibrate)
+                val ring = ensureRingChannel(context, app)
+                val channelId = ring.id
+                val sound = ring.sound
                 val manager = context.getSystemService(android.app.NotificationManager::class.java)
                 val canFullScreen = Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
                 if (!canFullScreen) app.settings.setRingFullScreenBlocked(true)
@@ -80,7 +83,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 val ringIntent = Intent(context, RingActivity::class.java).apply {
                     putExtra(EXTRA_PRAYER_KEY, prayerKey)
                     putExtra(EXTRA_DATE, date)
-                    putExtra(EXTRA_ALARM_ID, stored?.id ?: -1L)
+                    putExtra(EXTRA_ALARM_ID, stored.id)
                     putExtra(EXTRA_ADHAN_TIME, writtenTime)
                 }
                 if (notificationsOn) {
@@ -119,13 +122,25 @@ class AlarmReceiver : BroadcastReceiver() {
      * «اختبار»، أو فتح مباشر مع صوت إن كانت الإشعارات معطلة.
      */
     private suspend fun deliverTestRing(context: Context, app: AdhanApplication) {
-        val version = app.settings.ringChannelVersion.first()
-        val sound = app.settings.alarmSoundUri.first()?.let { android.net.Uri.parse(it) }
-        val vibrate = app.settings.alarmVibrate.first()
-        val channelId = NotificationChannels.ensureRing(context, version, sound, vibrate)
+        val ring = ensureRingChannel(context, app)
+        val channelId = ring.id
         val manager = context.getSystemService(android.app.NotificationManager::class.java)
         val canFullScreen = Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
         if (!canFullScreen) app.settings.setRingFullScreenBlocked(true)
+        val notificationsOn = NotificationChannels.canPost(context)
+        // N7: رنين الاختبار يُسجَّل في «سجلّ المنبهات» كأي منبه، قبل أي
+        // مسار (كالمسار الحقيقي) — فلا يمرّ اختبار بصمت بلا أثر. يُميَّز
+        // بمعرّف طلبه TEST_NOTIFICATION_ID (يعرضه الفحص «اختبار المنبه»)؛
+        // و`prayerKey` قيمة مخزَّنة فقط لا تُعرض، إذ لا صلاة لاختبار.
+        // القيد الفريد (requestCode, triggerAtMillis) لا ينكسر: كل اختبار
+        // له triggerAtMillis لحظة رنينه، وتكرار الإدخال يُتجاهل بصمت.
+        app.repository.logAlarmOutcome(
+            PrayerKey.FAJR,
+            LocalDate.now().toString(),
+            System.currentTimeMillis(),
+            TEST_NOTIFICATION_ID,
+            if (notificationsOn) AlarmOutcome.FIRED else AlarmOutcome.NOTIFICATION_BLOCKED,
+        )
         val ringIntent = Intent(context, RingActivity::class.java).apply {
             putExtra(EXTRA_PRAYER_KEY, "")
             putExtra(EXTRA_DATE, "")
@@ -133,7 +148,7 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra(EXTRA_ADHAN_TIME, "")
             putExtra(EXTRA_IS_TEST, true)
         }
-        if (NotificationChannels.canPost(context)) {
+        if (notificationsOn) {
             val fullScreen = PendingIntent.getActivity(context, TEST_NOTIFICATION_ID, ringIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_launcher)
@@ -149,10 +164,33 @@ class AlarmReceiver : BroadcastReceiver() {
             manager.notify(TEST_NOTIFICATION_ID, notification)
         } else {
             ringIntent.putExtra(EXTRA_DIRECT_RING, true)
-            ringIntent.putExtra(EXTRA_SOUND_URI, sound?.toString())
+            ringIntent.putExtra(EXTRA_SOUND_URI, ring.sound?.toString())
             ringIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(ringIntent) }
         }
+    }
+
+    /** قناة الرنين + النغمة المستخدَمة — تُقرآن مرة واحدة لكل رنين. */
+    private data class RingChannel(val id: String, val sound: android.net.Uri?)
+
+    /**
+     * يضمن قناة رنين موجودة ويعيد معرّفها ونغمتها. البند 68: التجاوز
+     * يُضبط عند إنشاء القناة فقط، وفقط إن كان إذن السياسة ممنوحاً —
+     * بدونه يتجاهل النظام `setBypassDnd(true)` بصمت. قناة موجودة لا
+     * تُمسّ هنا أبداً (لا حذف وإعادة إنشاء بنفس المعرّف — النظام يستعيد
+     * إعداداتها القديمة — ولا استبدال تلقائي بمعرّف جديد: قد يكون
+     * المستخدم أطفأ التجاوز يدوياً لتلك القناة). الترقية إلى معرّف جديد
+     * تتم بفعل صريح من صف DND في شاشة الفحص.
+     */
+    private suspend fun ensureRingChannel(context: Context, app: AdhanApplication): RingChannel {
+        val version = app.settings.ringChannelVersion.first()
+        val sound = app.settings.alarmSoundUri.first()?.let { android.net.Uri.parse(it) }
+        val vibrate = app.settings.alarmVibrate.first()
+        val channelId = NotificationChannels.ensureRing(
+            context, version, sound, vibrate,
+            bypassDnd = NotificationChannels.isPolicyAccessGranted(context),
+        )
+        return RingChannel(channelId, sound)
     }
 
     companion object {
