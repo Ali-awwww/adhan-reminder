@@ -52,10 +52,12 @@ import com.adhanreminder.app.data.local.AlarmOutcome
 import com.adhanreminder.app.device.ManufacturerMapping
 import com.adhanreminder.app.domain.AlarmLog
 import com.adhanreminder.app.domain.DeviceHealthVerdict
+import com.adhanreminder.app.domain.DndBypass
 import com.adhanreminder.app.scheduling.AlarmReceiver
 import com.adhanreminder.app.scheduling.NotificationChannels
 import com.adhanreminder.app.scheduling.SchedulingEngine
 import com.adhanreminder.app.ui.theme.AdhanDimensions
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -70,9 +72,10 @@ import java.util.Locale
  *   والتشغيل التلقائي لا يدخلان في الحكم، عمداً وموثقاً هناك).
  * - زر «إعادة جدولة التنبيهات»: يشغّل `rescheduleAll()` ويعرض عدد
  *   المنبهات المجدولة بعده.
- * - صف «عدم الإزعاج»: تشخيصي فقط — يعرض هل هو مفعّل وهل قناة الرنين
- *   تتجاوزه، مع زر يفتح إعداداته. لا يطلب إذن تجاوز DND (البند 68 ليس
- *   في هذه الدورة).
+ * - صف «عدم الإزعاج» (البند 68): يعرض هل هو مفعّل وهل قناة الرنين
+ *   تتجاوزه، وهل إذن السياسة ممنوح — مع زر يمنح الإذن (يفتح إعدادات
+ *   سياسة الإشعارات) أو يفعّل التجاوز (ينشئ قناة رنين جديدة تتجاوزه).
+ *   لا يدخل في الحكم أبداً (انظر `DeviceHealthVerdict`).
  * - صف التشغيل التلقائي: النظام لا يستطيع كشفه، فلا يعرض ⚠ دائماً بعد
  *   اليوم — «لا يمكن التحقق تلقائياً — تأكد يدوياً» مع زر يفتح الدليل.
  * - زر «اختبار المنبه» متاح في نسخة الإصدار (البند 74): رنين تجريبي
@@ -95,6 +98,7 @@ fun DeviceCheckScreen(onBack: () -> Unit) {
     val exactAlarms = SchedulingEngine.canScheduleExactAlarms(context)
     val battery = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
     val notificationManager = context.getSystemService(NotificationManager::class.java)
+    val policyGranted = notificationManager.isNotificationPolicyAccessGranted
     val fullScreen = Build.VERSION.SDK_INT < 34 || notificationManager.canUseFullScreenIntent()
     val ringChannel = notificationManager.getNotificationChannel("adhan_ring_v$ringVersion")
     val ringChannelOk = ringChannel != null && ringChannel.importance >= NotificationManager.IMPORTANCE_DEFAULT
@@ -102,7 +106,6 @@ fun DeviceCheckScreen(onBack: () -> Unit) {
     val testPending = lastTest != null && lastTest!! > System.currentTimeMillis() - 10 * 60 * 1000L
     val dndOn = Build.VERSION.SDK_INT >= 23 &&
         notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
-    val ringBypassesDnd = ringChannel?.canBypassDnd() == true
     val logEntries by app.repository.observeAlarmLog().collectAsState(initial = emptyList())
     val missedBanner = AlarmLog.latestMissed(logEntries, System.currentTimeMillis())
     var rescheduling by remember { mutableStateOf(false) }
@@ -240,7 +243,7 @@ fun DeviceCheckScreen(onBack: () -> Unit) {
             context.startActivity(
                 Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    .putExtra(Settings.EXTRA_CHANNEL_ID, ringChannel?.id ?: NotificationChannels.ensureRing(context, ringVersion)),
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, ringChannel?.id ?: NotificationChannels.ensureRing(context, ringVersion, bypassDnd = policyGranted)),
             )
         }
         CheckRow("توفير البطارية", CheckStatus.from(battery), if (!battery) "استثناء التطبيق" else null) {
@@ -255,23 +258,49 @@ fun DeviceCheckScreen(onBack: () -> Unit) {
                 context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
             }
         }
-        // عدم الإزعاج — صف تشخيصي فقط، لا يدخل في الحكم (انظر DeviceHealthVerdict).
-        val dndStatus = when {
-            !dndOn -> CheckStatus.OK
-            ringBypassesDnd -> CheckStatus.OK
+        // عدم الإزعاج (البند 68) — صف تشخيصي قابل للإجراء، لا يدخل في
+        // الحكم (انظر DeviceHealthVerdict). المنح أولاً ثم إنشاء قناة
+        // جديدة تتجاوز؛ «الصمت الكامل» لا يخترقه شيء — لا يُدَّعى.
+        val dndState = DndBypass.resolve(dndOn, policyGranted, ringChannel?.canBypassDnd())
+        val dndStatus = when (dndState) {
+            DndBypass.State.NOT_NEEDED, DndBypass.State.BYPASS_ACTIVE -> CheckStatus.OK
             else -> CheckStatus.PROBLEM
         }
         CheckRow(
             "عدم الإزعاج",
             dndStatus,
-            if (dndOn) "إعدادات عدم الإزعاج" else null,
-            subtitle = when {
-                !dndOn -> "متوقف — الرنين يعمل"
-                ringBypassesDnd -> "مفعّل، لكن قناة الرنين تتجاوزه"
-                else -> "مفعّل — قد يُكتم الرنين (القناة لا تتجاوز عدم الإزعاج)"
+            when (dndState) {
+                DndBypass.State.NEEDS_PERMISSION -> "منح إذن التجاوز"
+                DndBypass.State.NEEDS_RECREATION -> "تفعيل تجاوز عدم الإزعاج"
+                else -> null
+            },
+            subtitle = when (dndState) {
+                DndBypass.State.NOT_NEEDED -> "متوقف — الرنين يعمل"
+                DndBypass.State.BYPASS_ACTIVE -> "مفعّل، لكن قناة الرنين تتجاوزه (الصامت ووضعا المنبهات فقط والأولوية — لا الصمت الكامل)"
+                DndBypass.State.NEEDS_PERMISSION -> "مفعّل — قد يُكتم الرنين. امنح الإذن ليتجاوز الرنين عدم الإزعاج"
+                DndBypass.State.NEEDS_RECREATION -> "مفعّل — الإذن ممنوح؛ فعّل التجاوز الآن (تُنشأ قناة رنين جديدة تتجاوزه)"
             },
         ) {
-            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            when (dndState) {
+                DndBypass.State.NEEDS_PERMISSION -> {
+                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                }
+                DndBypass.State.NEEDS_RECREATION -> {
+                    // فعل صريح من المستخدم: معرّف قناة جديد يتجاوز DND.
+                    // (حذف القناة وإعادة إنشائها بنفس المعرّف لا يغيّر
+                    // شيئاً — النظام يستعيد إعداداتها القديمة.)
+                    scope.launch {
+                        runCatching {
+                            val version = app.settings.bumpRingChannelVersion()
+                            val sound = app.settings.alarmSoundUri.first()?.let { Uri.parse(it) }
+                            val vibrate = app.settings.alarmVibrate.first()
+                            NotificationChannels.recreateRing(context, version, sound, vibrate, bypassDnd = true)
+                        }
+                        refreshToken++
+                    }
+                }
+                else -> {}
+            }
         }
         val guide = ManufacturerMapping.guideFor(Build.MANUFACTURER)
         // التشغيل التلقائي: لا يمكن للنظام كشفه أبداً — حالة «يدوي» لا ⚠ دائم.
@@ -290,11 +319,23 @@ fun DeviceCheckScreen(onBack: () -> Unit) {
         )
         // اختبار المنبه — متاح في نسخة الإصدار أيضاً (البند 74): رنين تجريبي
         // بعد ~10 ثوانٍ، موسوم «اختبار» في شاشة الرنين.
-        CheckRow("اختبار المنبه", CheckStatus.from(testPending), if (!testPending) "اختبار بعد 10 ثوانٍ" else null) {
+        // N6: «لم يُختبَر بعد» حالة محايدة لا ⚠ — التثبيت الجديد لم يفشل
+        // في شيء. و⚠ تبقى لمن اختُبر منذ أكثر من 10 دقائق فقط.
+        val testStatus = when {
+            lastTest == null -> CheckStatus.UNKNOWN
+            testPending -> CheckStatus.OK
+            else -> CheckStatus.PROBLEM
+        }
+        CheckRow(
+            "اختبار المنبه",
+            testStatus,
+            if (!testPending) "اختبار بعد 10 ثوانٍ" else null,
+            subtitle = if (lastTest == null) "لم يُختبَر بعد" else null,
+        ) {
             scheduleTest(context)
         }
         if (lastTest != null && !testPending) {
-            Text("لم يرنّ بعد، راجع خطوة التشغيل التلقائي.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Text("آخر اختبار قبل أكثر من 10 دقائق — أعد الاختبار للتأكد.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
 
         // لافتة «فاتك» الصامتة (البند 60): بيتها هنا، لا نافذة منبثقة أبداً.
@@ -355,7 +396,7 @@ fun DeviceCheckScreen(onBack: () -> Unit) {
 }
 
 private enum class CheckStatus {
-    OK, PROBLEM, MANUAL;
+    OK, PROBLEM, MANUAL, UNKNOWN;
 
     companion object {
         fun from(ok: Boolean): CheckStatus = if (ok) OK else PROBLEM
@@ -372,12 +413,13 @@ private fun CheckRow(title: String, status: CheckStatus, action: String?, subtit
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "${when (status) { CheckStatus.OK -> "✓"; CheckStatus.PROBLEM -> "⚠"; CheckStatus.MANUAL -> "؟" }}  $title",
+                "${when (status) { CheckStatus.OK -> "✓"; CheckStatus.PROBLEM -> "⚠"; CheckStatus.MANUAL -> "؟"; CheckStatus.UNKNOWN -> "○" }}  $title",
                 style = MaterialTheme.typography.bodyLarge,
                 color = when (status) {
                     CheckStatus.OK -> MaterialTheme.colorScheme.primary
                     CheckStatus.PROBLEM -> MaterialTheme.colorScheme.onSurface
                     CheckStatus.MANUAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                    CheckStatus.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
             )
             if (subtitle != null) {
@@ -408,7 +450,9 @@ private fun AlarmLogRow(entry: AlarmLogEntry) {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                "${AlarmReceiver.prayerName(entry.prayerKey.name)} — ${formatTriggerTime(entry)} · ${entry.gregorianDate}",
+                // N7: سطر الاختبار يُعرض «اختبار المنبه» لا اسم صلاة —
+                // يُميَّز بمعرّف طلبه (انظر AlarmLog.isTestEntry).
+                "${if (AlarmLog.isTestEntry(entry, AlarmReceiver.TEST_NOTIFICATION_ID)) "اختبار المنبه" else AlarmReceiver.prayerName(entry.prayerKey.name)} — ${formatTriggerTime(entry)} · ${entry.gregorianDate}",
                 style = MaterialTheme.typography.bodyLarge,
             )
             Text(
