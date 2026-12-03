@@ -77,12 +77,46 @@ class ShowcaseUpdateCheckerTest {
             ShowcaseUpdateChecker.resolveManualCheckResult("""["apps"]"""),
         )
         assertEquals(
-            ShowcaseUpdateChecker.ManualUpdateCheckResult.UpToDate,
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedBadResponse,
             ShowcaseUpdateChecker.resolveManualCheckResult("""{"apps":[]}"""),
         )
         assertEquals(
             ShowcaseUpdateChecker.ManualUpdateCheckResult.UpToDate,
             ShowcaseUpdateChecker.resolveManualCheckResult(latestJson(BuildConfig.VERSION_NAME)),
+        )
+    }
+
+    @Test
+    fun `manual check reports missing adhan entry as bad response`() {
+        // متابعة N2: مصفوفة apps سليمة لكن بلا إدخال adhan-reminder —
+        // ردّ غير صالح لا «محدَّث».
+        val json = """{"apps":[{"repo":"other-app","tag":"v9.9.9","apkUrl":"https://example.com/app.apk","body":""}]}"""
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedBadResponse,
+            ShowcaseUpdateChecker.resolveManualCheckResult(json),
+        )
+    }
+
+    @Test
+    fun `manual check reports blank tag or apkUrl as bad response`() {
+        // متابعة N2: الإدخال موجود لكن tag أو apkUrl فارغ — ردّ غير صالح.
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedBadResponse,
+            ShowcaseUpdateChecker.resolveManualCheckResult(
+                """{"apps":[{"repo":"adhan-reminder","tag":"","apkUrl":"https://example.com/app.apk","body":""}]}""",
+            ),
+        )
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedBadResponse,
+            ShowcaseUpdateChecker.resolveManualCheckResult(
+                """{"apps":[{"repo":"adhan-reminder","tag":"v9.9.9","apkUrl":"","body":""}]}""",
+            ),
+        )
+        assertEquals(
+            ShowcaseUpdateChecker.ManualUpdateCheckResult.CheckFailedBadResponse,
+            ShowcaseUpdateChecker.resolveManualCheckResult(
+                """{"apps":[{"repo":"adhan-reminder","apkUrl":"https://example.com/app.apk","body":""}]}""",
+            ),
         )
     }
 
@@ -93,15 +127,6 @@ class ShowcaseUpdateCheckerTest {
         assertEquals(
             newerVersion(),
             (result as ShowcaseUpdateChecker.ManualUpdateCheckResult.Available).update.version,
-        )
-    }
-
-    @Test
-    fun `manual check ignores other repos`() {
-        val json = """{"apps":[{"repo":"other-app","tag":"v9.9.9","apkUrl":"https://example.com/app.apk","body":""}]}"""
-        assertEquals(
-            ShowcaseUpdateChecker.ManualUpdateCheckResult.UpToDate,
-            ShowcaseUpdateChecker.resolveManualCheckResult(json),
         )
     }
 
