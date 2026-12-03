@@ -79,6 +79,18 @@ class AlarmLogRepositoryTest {
         assertEquals("newest trigger first", 103, log.first().requestCode)
     }
 
+    @Test fun sameTriggerOrdersByNewestRowFirst() = runBlocking {
+        // متابعة N5: ربط `triggerAtMillis` يُحسم بـ `id DESC` — الأحدث
+        // إدخالاً أولاً، لا بترتيب SQLite غير المحدد.
+        app.repository.logAlarmOutcome(PrayerKey.FAJR, "2026-12-10", now, 101, AlarmOutcome.FIRED)
+        app.repository.logAlarmOutcome(PrayerKey.DHUHR, "2026-12-10", now, 102, AlarmOutcome.FIRED)
+
+        val log = app.repository.getAlarmLog()
+        assertEquals(2, log.size)
+        assertEquals("same trigger: later insert (higher id) first", 102, log.first().requestCode)
+        assertEquals(101, log.last().requestCode)
+    }
+
     @Test fun deleteAllDataClearsTheLog() = runBlocking {
         app.repository.logAlarmOutcome(PrayerKey.FAJR, "2026-12-10", now, 101, AlarmOutcome.FIRED)
         assertEquals(1, app.repository.getAlarmLog().size)
