@@ -160,7 +160,9 @@ class SchedulingEngine(
         val days = repository.getPrayerDays(schedule.id)
         val last = days.mapNotNull { runCatching { LocalDate.parse(it.gregorianDate) }.getOrNull() }.maxOrNull() ?: return 0
         if (!last.isBefore(LocalDate.now())) return 0
-        val start = LocalDate.now().plusDays(1)
+        // البدء من اليوم لا الغد: صلوات اليوم المتبقية تُنقَذ، والماضية
+        // يرشّحها AlarmCalculator (لا يجدول إلا ما بعد now).
+        val start = LocalDate.now()
         val calculated = PrayerTimesCalculator.calculateDays(start, PrayerTimesCalculator.FALLBACK_DAYS)
         if (calculated.isEmpty()) return 0
         repository.demoteAllApprovedSchedules()
