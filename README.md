@@ -73,3 +73,7 @@ apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
 - المستودع: https://github.com/Ali-awwww/adhan-reminder
 - الإصدارات: https://github.com/Ali-awwww/adhan-reminder/releases
 - المشكلات والاقتراحات: https://github.com/Ali-awwww/adhan-reminder/issues
+
+---
+
+© 2026 Ali Abu Mu'adh — All rights reserved.
